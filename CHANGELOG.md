@@ -1,10 +1,11 @@
 # Changelog
 
-## Unreleased
+## v0.8.0 (2026-11-30)
 
 - Fixed: a terminal login of Claude Code stayed in `verifying` after the user gave the code. `LoginCode` wrote the code and the return in one write, and the TUI took the return as part of a paste. Now it pastes the code and sends the return as a key of its own.
 - Fixed: a variant read the login screen with its own name, not with its base harness. A Claude variant did not keep the token of `setup-token`, and the token stayed in `Login.Screen`.
 - Changed (breaking): `harness.Terminal` has `Paste`. The visor terminal already has it.
+- Changed: requires agent-wire v0.15.1. A rejected Claude login code now ends the login with the vendor error.
 
 ## v0.7.0 (2026-11-21)
 
