@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.8.1 (2026-11-30)
+
+- Fixed: a Claude terminal login kept only the first line of the `setup-token` token. Claude prints the token in two lines at 80 columns, and Claude then rejected the short token with 401. Requires agent-wire v0.15.2.
+
 ## v0.8.0 (2026-11-30)
 
 - Fixed: a terminal login of Claude Code stayed in `verifying` after the user gave the code. `LoginCode` wrote the code and the return in one write, and the TUI took the return as part of a paste. Now it pastes the code and sends the return as a key of its own.
