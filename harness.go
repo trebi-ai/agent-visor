@@ -327,6 +327,10 @@ func (t loginTerminal) Send(ctx context.Context, id, text string) error {
 	return t.v.Keys(ctx, id, []byte(text))
 }
 
+func (t loginTerminal) Paste(ctx context.Context, id, text string) error {
+	return t.v.Paste(ctx, id, text)
+}
+
 func (t loginTerminal) Stop(ctx context.Context, id string) error {
 	return t.v.Stop(ctx, id)
 }

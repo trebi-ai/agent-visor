@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -18,9 +19,10 @@ import (
 
 // fakeTerm runs a login with pipes and gives its output as the screen.
 type fakeTerm struct {
-	mu    sync.Mutex
-	n     int
-	procs map[string]*fakeProc
+	mu     sync.Mutex
+	n      int
+	procs  map[string]*fakeProc
+	writes []string
 }
 
 type fakeProc struct {
@@ -80,13 +82,11 @@ func (f *fakeTerm) Screen(_ context.Context, id string) (string, bool, error) {
 }
 
 func (f *fakeTerm) Send(_ context.Context, id, text string) error {
-	p, err := f.proc(id)
-	if err != nil {
-		return err
-	}
-	// A terminal takes a return as the end of a line; a pipe needs a newline.
-	_, err = io.WriteString(p.stdin, strings.ReplaceAll(text, "\r", "\n"))
-	return err
+	return f.write(id, "send", text)
+}
+
+func (f *fakeTerm) Paste(_ context.Context, id, text string) error {
+	return f.write(id, "paste", text)
 }
 
 func (f *fakeTerm) Stop(_ context.Context, id string) error {
@@ -97,6 +97,19 @@ func (f *fakeTerm) Stop(_ context.Context, id string) error {
 	_ = p.cmd.Process.Kill() // it may have ended
 	<-p.done
 	return nil
+}
+
+func (f *fakeTerm) write(id, how, text string) error {
+	p, err := f.proc(id)
+	if err != nil {
+		return err
+	}
+	f.mu.Lock()
+	f.writes = append(f.writes, how+":"+text)
+	f.mu.Unlock()
+	// A terminal takes a return as the end of a line; a pipe needs a newline.
+	_, err = io.WriteString(p.stdin, strings.ReplaceAll(text, "\r", "\n"))
+	return err
 }
 
 func (f *fakeTerm) proc(id string) (*fakeProc, error) {
@@ -113,7 +126,8 @@ func TestTerminalLoginCode(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	ctx := t.Context()
-	r.m.o.Terminal = &fakeTerm{}
+	term := &fakeTerm{}
+	r.m.o.Terminal = term
 	r.m.o.Facts.LoginCommand = func(agentwire.Harness, agentwire.LoginOptions) ([]string, error) {
 		return []string{"fakeh", "auth", "paste"}, nil
 	}
@@ -132,6 +146,12 @@ func TestTerminalLoginCode(t *testing.T) {
 	}
 	if _, err := r.m.LoginCode(ctx, "fakeh", "XYZ"); err != nil {
 		t.Fatal(err)
+	}
+	term.mu.Lock()
+	writes := slices.Clone(term.writes)
+	term.mu.Unlock()
+	if !slices.Equal(writes, []string{"paste:XYZ", "send:\r"}) {
+		t.Fatalf("the return must be a key of its own: %q", writes)
 	}
 	waitLogin(t, r, "fakeh", LoginDone)
 	if h, _ := r.m.Harness(ctx, "fakeh"); h.Auth != AuthOK || h.Login == nil {
@@ -204,6 +224,30 @@ func TestTokenLogin(t *testing.T) {
 	}
 	if h, err = r.m.LoginToken(ctx, "claude", " sk-x "); err != nil || h.Auth != AuthOK {
 		t.Fatalf("token: %+v %v", h, err)
+	}
+}
+
+// TestTokenLoginVariant checks that a variant reads the login screen of its
+// base harness.
+func TestTokenLoginVariant(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	ctx := t.Context()
+	r.m.o.Terminal = &fakeTerm{}
+	r.m.o.Variants = func() map[string]string { return map[string]string{"claude-alt": "claude"} }
+	r.m.o.Facts.LoginCommand = func(agentwire.Harness, agentwire.LoginOptions) ([]string, error) {
+		return []string{"fakeh", "auth", "token"}, nil
+	}
+	if _, err := r.m.Install(ctx, "claude", "1.0.0"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.m.Login(ctx, "claude-alt", LoginSpec{}); err != nil {
+		t.Fatal(err)
+	}
+	waitLogin(t, r, "claude-alt", LoginDone)
+	h, err := r.m.Harness(ctx, "claude-alt")
+	if err != nil || h.Auth != AuthOK || !slices.Equal(h.EnvKeys, []string{"CLAUDE_CODE_OAUTH_TOKEN"}) {
+		t.Fatalf("variant token login: %+v %v", h, err)
 	}
 }
 

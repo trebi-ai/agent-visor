@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: a terminal login of Claude Code stayed in `verifying` after the user gave the code. `LoginCode` wrote the code and the return in one write, and the TUI took the return as part of a paste. Now it pastes the code and sends the return as a key of its own.
+- Fixed: a variant read the login screen with its own name, not with its base harness. A Claude variant did not keep the token of `setup-token`, and the token stayed in `Login.Screen`.
+- Changed (breaking): `harness.Terminal` has `Paste`. The visor terminal already has it.
+
 ## v0.7.0 (2026-11-21)
 
 - Changed (breaking): `cli.Visor` has `Hook`. A custom `Options.Dial` must return a type with `Hook`. `Visor` and `Client` already have it.

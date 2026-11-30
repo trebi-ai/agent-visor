@@ -67,6 +67,9 @@ type Terminal interface {
 	// Screen gives the screen text and whether the session still runs.
 	Screen(ctx context.Context, id string) (string, bool, error)
 	Send(ctx context.Context, id, text string) error
+	// Paste writes text as one paste, in bracketed paste markers when the
+	// program asks for them.
+	Paste(ctx context.Context, id, text string) error
 	Stop(ctx context.Context, id string) error
 }
 
@@ -157,7 +160,9 @@ func (m *Manager) loginLocked(name string) (Login, bool) {
 	return Login{}, false
 }
 
-// LoginCode types a pasted code into a terminal login.
+// LoginCode pastes a code into a terminal login, then presses return. A TUI
+// takes a return in the same read as the text as part of a paste, so the
+// return goes as a key of its own.
 func (m *Manager) LoginCode(ctx context.Context, name, code string) (Login, error) {
 	code = strings.TrimSpace(code)
 	if code == "" || strings.ContainsAny(code, "\r\n") {
@@ -172,7 +177,10 @@ func (m *Manager) LoginCode(ctx context.Context, name, code string) (Login, erro
 	case l.state.Session == "":
 		return Login{}, fmt.Errorf("%w: the login of %s takes no code", ErrUnsupported, name)
 	}
-	if err := m.o.Terminal.Send(ctx, l.state.Session, code+"\r"); err != nil {
+	if err := m.o.Terminal.Paste(ctx, l.state.Session, code); err != nil {
+		return Login{}, fmt.Errorf("send the code to %s: %w", name, err)
+	}
+	if err := m.o.Terminal.Send(ctx, l.state.Session, "\r"); err != nil {
 		return Login{}, fmt.Errorf("send the code to %s: %w", name, err)
 	}
 	m.mu.Lock()
@@ -369,7 +377,7 @@ func (m *Manager) watchTerminal(ctx context.Context, name string, l *login) {
 // applyLogin reads the login screen into the state. A token on the screen
 // goes into the harness env.
 func (m *Manager) applyLogin(name string, l *login, screen []byte) {
-	got := tui.ParseLogin(name, screen)
+	got := tui.ParseLogin(string(m.kind(name)), screen)
 	m.mu.Lock()
 	before := l.state
 	l.state.apply(got, screen)
