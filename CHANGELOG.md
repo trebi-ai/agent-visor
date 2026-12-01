@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.8.3 (2026-11-30)
+
+- Fixed: `Send` to a terminal session wrote the text and the return in one write. A TUI can take that write as a paste, and then the return does not submit the turn. Now the text goes as typed keys, or as a paste when it is longer than 4096 bytes or has a line break. The return goes as a write of its own. Trailing line breaks in the text do not go to the terminal.
+
 ## v0.8.2 (2026-11-30)
 
 - Fixed: a Claude terminal login still kept a short `setup-token` token when the login read the raw output after Claude exited. Requires agent-wire v0.15.3.

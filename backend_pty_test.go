@@ -446,6 +446,50 @@ func TestHolderConnDetachOnce(t *testing.T) {
 	}
 }
 
+func TestPTYSendWrites(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("x", pasteAbove)
+	for name, tc := range map[string]struct {
+		text  string
+		paste bool
+		want  []string
+	}{
+		"typed":            {"hello", false, []string{"hello", "\r"}},
+		"trailing newline": {"hello\n", false, []string{"hello", "\r"}},
+		"trailing breaks":  {"hello\r\n\n", true, []string{"hello", "\r"}},
+		"empty":            {"", false, []string{"\r"}},
+		"lines bracketed":  {"a\nb", true, []string{"\x1b[200~a\nb\x1b[201~", "\r"}},
+		"lines raw":        {"a\nb", false, []string{"a\nb", "\r"}},
+		"at the limit":     {long, true, []string{long, "\r"}},
+		"above the limit":  {long + "x", true, []string{"\x1b[200~" + long + "x\x1b[201~", "\r"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c, writes := recordHolder(t)
+			h := &ptyHandle{id: "ses_send", holderConn: newHolderConn(c), paste: tc.paste}
+			if d, err := h.Send(t.Context(), Input{Text: tc.text}); d != DeliveryPrompted || err != nil {
+				t.Fatalf("send: %q %v", d, err)
+			}
+			_ = c.Close()
+			var got []string
+			for w := range writes {
+				got = append(got, string(w))
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("writes %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPTYSendNoTerminal(t *testing.T) {
+	t.Parallel()
+	h := &ptyHandle{id: "ses_send", holderConn: newHolderConn(nil)}
+	if _, err := h.Send(t.Context(), Input{Text: "hi"}); !errors.Is(err, ErrState) {
+		t.Fatalf("send: %v", err)
+	}
+}
+
 func runTestHolder(id string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
@@ -522,6 +566,50 @@ func (c *termClient) waitFrame(match func(Frame) bool) Frame {
 			c.frames = append(c.frames, f)
 		}
 	}
+}
+
+// recordHolder gives a client of a fake holder and the payload of each input
+// message that the holder gets. The channel closes when the client closes.
+func recordHolder(t *testing.T) (*holder.Client, <-chan []byte) {
+	t.Helper()
+	sock := filepath.Join(shortHome(t), "h.sock")
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	writes := make(chan []byte, 8)
+	go func() {
+		defer close(writes)
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		data, _ := json.Marshal(holder.Hello{Protocol: holder.Protocol}) //nolint:errchkjson // a plain struct
+		frame := binary.BigEndian.AppendUint32([]byte{byte(holder.MsgHello)}, uint32(len(data)))
+		if _, err := conn.Write(append(frame, data...)); err != nil {
+			return
+		}
+		for {
+			head := make([]byte, 5)
+			if _, err := io.ReadFull(conn, head); err != nil {
+				return
+			}
+			p := make([]byte, binary.BigEndian.Uint32(head[1:]))
+			if _, err := io.ReadFull(conn, p); err != nil {
+				return
+			}
+			if holder.MsgType(head[0]) == holder.MsgInput {
+				writes <- p
+			}
+		}
+	}()
+	c, err := holder.Dial(t.Context(), sock, holder.Cursor{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, writes
 }
 
 func newPTYVisor(t *testing.T, home string, term TerminalCommand) *Visor {

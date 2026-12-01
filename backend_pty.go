@@ -82,6 +82,8 @@ const (
 	// defaultCols and defaultRows are the size of a holder that gave none.
 	defaultCols = 80
 	defaultRows = 24
+	// pasteAbove is the body length above which Send pastes and does not type.
+	pasteAbove = 4096
 )
 
 func newPTYBackend(home string, holderCmd []string, termCmd TerminalCommand, log *slog.Logger) *ptyBackend {
@@ -234,9 +236,20 @@ func (h *ptyHandle) PID() int {
 	return h.pid
 }
 
-// Send types the text and a return.
+// Send types the text, or pastes it when it is long or has a line break, and
+// then presses return as a write of its own. A TUI can take text and a return
+// in one write as a paste, and then the return does not submit.
 func (h *ptyHandle) Send(_ context.Context, in Input) (Delivery, error) {
-	if err := h.write([]byte(in.Text + "\r")); err != nil {
+	if body := strings.TrimRight(in.Text, "\r\n"); body != "" {
+		data := []byte(body)
+		if len(body) > pasteAbove || strings.ContainsAny(body, "\r\n") {
+			data = h.pasteData(body)
+		}
+		if err := h.write(data); err != nil {
+			return "", err
+		}
+	}
+	if err := h.write([]byte("\r")); err != nil {
 		return "", err
 	}
 	return DeliveryPrompted, nil
