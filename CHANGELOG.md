@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.8.2 (2026-11-30)
+
+- Fixed: a Claude terminal login still kept a short `setup-token` token when the login read the raw output after Claude exited. Requires agent-wire v0.15.3.
+
 ## v0.8.1 (2026-11-30)
 
 - Fixed: a Claude terminal login kept only the first line of the `setup-token` token. Claude prints the token in two lines at 80 columns, and Claude then rejected the short token with 401. Requires agent-wire v0.15.2.
