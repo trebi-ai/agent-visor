@@ -237,6 +237,23 @@ func TestPTYScreenAndKeys(t *testing.T) {
 	}
 }
 
+// A pty session starts at the size of its spec, so a long line does not break.
+func TestPTYStartSize(t *testing.T) {
+	t.Parallel()
+	v := newPTYVisor(t, shortHome(t), nil)
+	defer v.Close(context.Background())
+	s, err := v.Start(t.Context(), StartSpec{Command: []string{"sh", "-c", "stty size; sleep 5"}, WorkingDir: t.TempDir(), Cols: 300, Rows: 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sc := waitScreen(t, v, s.ID, "30 300"); sc.Cols != 300 || sc.Rows != 30 {
+		t.Fatalf("screen size %dx%d", sc.Cols, sc.Rows)
+	}
+	if _, err := v.Start(t.Context(), StartSpec{Command: []string{"true"}, WorkingDir: t.TempDir(), Cols: -1}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("negative size: %v", err)
+	}
+}
+
 // A home path too long for a socket path puts the sockets in /tmp. The
 // session still survives a visor restart.
 func TestPTYLongHome(t *testing.T) {

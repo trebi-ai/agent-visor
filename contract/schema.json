@@ -986,6 +986,9 @@
         "binary": {
           "type": "string"
         },
+        "cols": {
+          "type": "integer"
+        },
         "command": {
           "items": {
             "type": "string"
@@ -1055,6 +1058,9 @@
         },
         "role": {
           "type": "string"
+        },
+        "rows": {
+          "type": "integer"
         },
         "skills": {
           "items": {

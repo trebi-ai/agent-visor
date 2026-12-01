@@ -278,6 +278,30 @@ func TestTokenLoginVariant(t *testing.T) {
 	}
 }
 
+// TestTokenLoginRejected checks that a login fails when the vendor rejects
+// the token that the screen shows.
+func TestTokenLoginRejected(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	ctx := t.Context()
+	r.m.o.Terminal = &fakeTerm{}
+	r.m.o.Facts.LoginCommand = func(agentwire.Harness, agentwire.LoginOptions) ([]string, error) {
+		return []string{"fakeh", "auth", "rejected"}, nil
+	}
+	if _, err := r.m.Install(ctx, "claude", "1.0.0"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.m.Login(ctx, "claude", LoginSpec{}); err != nil {
+		t.Fatal(err)
+	}
+	if l := waitLogin(t, r, "claude", LoginFailed); !strings.Contains(l.Error, "did not accept") {
+		t.Fatalf("rejected token: %+v", l)
+	}
+	if h, err := r.m.Harness(ctx, "claude"); err != nil || h.Auth != AuthExpired {
+		t.Fatalf("rejected token: %+v %v", h, err)
+	}
+}
+
 func waitLogin(t *testing.T, r *rig, name string, phase LoginPhase) Login {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)

@@ -36,6 +36,7 @@ auth)
   if [ "\$2" = logout ]; then rm -f "\$FAKEH_HOME/cred"; exit 0; fi
   if [ "\$2" = paste ]; then echo "Paste code here:"; read c; [ "\$c" = XYZ ] && touch "\$FAKEH_HOME/cred"; exit 0; fi
   if [ "\$2" = token ]; then echo "Your token: sk-ant-oat01-abcDEF123"; sleep 0.5; exit 0; fi
+  if [ "\$2" = rejected ]; then echo "Your token: sk-ant-oat01-rejected"; sleep 0.5; exit 0; fi
   printf "Open https://login.example.test/device to log in.\nThen type the code ABCD-EFGH.\n"
   sleep 0.3
   [ -n "\$FAKEH_HOME" ] && touch "\$FAKEH_HOME/cred"
@@ -569,6 +570,12 @@ func newRig(t *testing.T) *rig {
 					return agentwire.AuthOK, nil
 				}
 				return agentwire.AuthMissing, nil
+			},
+			CheckToken: func(_ context.Context, _ agentwire.Harness, token string) (agentwire.AuthState, error) {
+				if token == "sk-ant-oat01-rejected" {
+					return agentwire.AuthExpired, nil
+				}
+				return agentwire.AuthOK, nil
 			},
 		},
 		Policy: Policy{

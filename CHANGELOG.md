@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.9.0 (2026-12-01)
+
+- Fixed: a Claude terminal login could still keep a short `setup-token` token, and the login then reported done. Each run then failed with 401. Now a login terminal is 500 columns wide, so the token stays on one line.
+- Fixed: a harness with a login token showed `AuthOK` when the vendor rejected the token. Now the visor asks the vendor with `agentwire.CheckToken`, and a rejected token gives `AuthExpired`. The visor keeps the answer for 10 minutes. With no clear answer, the token counts as a login for one minute. A login that ends with a rejected token fails with an error. Requires agent-wire v0.16.0.
+- Added: `StartSpec.Cols` and `StartSpec.Rows` set the start size of a pty session. Zero is 80 by 24.
+- Added: `HarnessFacts.CheckToken`. Nil uses agent-wire.
+
 ## v0.8.3 (2026-11-30)
 
 - Fixed: `Send` to a terminal session wrote the text and the return in one write. A TUI can take that write as a paste, and then the return does not submit the turn. Now the text goes as typed keys, or as a paste when it is longer than 4096 bytes or has a line break. The return goes as a write of its own. Trailing line breaks in the text do not go to the terminal.

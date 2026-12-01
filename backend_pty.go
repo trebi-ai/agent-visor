@@ -106,6 +106,7 @@ func (b *ptyBackend) Start(ctx context.Context, l Launch) (Handle, error) {
 	id := l.Session.ID
 	cfg := holder.Config{
 		ID: id, Socket: b.hs.socket(id), Command: argv, Dir: l.Dir, Env: env,
+		Cols: l.Spec.Cols, Rows: l.Spec.Rows,
 		Log: b.logPath(id), ExitFile: b.hs.exitFile(id),
 	}
 	exited, err := b.hs.spawn(ctx, cfg, nil)

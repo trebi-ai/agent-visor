@@ -307,9 +307,17 @@ func (v *Visor) harnessOptions() HarnessOptions {
 // loginTerminal runs the harness logins in PTY sessions.
 type loginTerminal struct{ v *Visor }
 
+// loginCols and loginRows are the size of a login terminal. A login token
+// fits on one line, because a token broken over lines can be read short.
+const (
+	loginCols = 500
+	loginRows = 40
+)
+
 func (t loginTerminal) Start(ctx context.Context, name string, argv []string, dir string, env map[string]string) (string, error) {
 	s, err := t.v.start(ctx, StartSpec{
 		Kind: KindPTY, Role: RoleScript, Title: "Log in to " + name, WorkingDir: dir, Command: argv, Env: env,
+		Cols: loginCols, Rows: loginRows,
 		Labels: map[string]string{loginLabel: name},
 	})
 	return s.ID, err

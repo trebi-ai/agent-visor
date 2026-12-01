@@ -130,6 +130,8 @@ type Facts struct {
 	LoginEnv        func(h agentwire.Harness, home string) map[string]string
 	CredentialFiles func(h agentwire.Harness) []string
 	AuthStatus      func(ctx context.Context, h agentwire.Harness, home string) (agentwire.AuthState, error)
+	// CheckToken asks the vendor whether a login token works.
+	CheckToken func(ctx context.Context, h agentwire.Harness, token string) (agentwire.AuthState, error)
 	// Binary finds the program of a harness that agent-wire does not find,
 	// such as a test harness of the product. Nil finds none.
 	Binary func(h agentwire.Harness) string
@@ -240,6 +242,7 @@ type state struct {
 
 type authEntry struct {
 	at    time.Time
+	ttl   time.Duration
 	state AuthState
 }
 
@@ -274,6 +277,8 @@ const (
 
 const (
 	authTTL         = time.Minute
+	tokenTTL        = 10 * time.Minute
+	tokenTimeout    = 5 * time.Second
 	latestTTL       = 6 * time.Hour
 	latestFailedTTL = 10 * time.Minute
 	latestTimeout   = 15 * time.Second
@@ -320,6 +325,11 @@ func New(home string, st *store.Store, wire Wire, o Options) *Manager {
 	}
 	if f.AuthStatus == nil {
 		f.AuthStatus = agentwire.AuthStatus
+	}
+	if f.CheckToken == nil {
+		f.CheckToken = func(ctx context.Context, h agentwire.Harness, token string) (agentwire.AuthState, error) {
+			return agentwire.CheckToken(ctx, nil, h, token)
+		}
 	}
 	if o.LoginWait == 0 {
 		o.LoginWait = 20 * time.Second
@@ -702,16 +712,21 @@ func (m *Manager) changeState(ctx context.Context, name string, f func(*state)) 
 // harness env counts as a login.
 func (m *Manager) authState(ctx context.Context, name string, mode AuthMode, env map[string]string) AuthState {
 	h := m.kind(name)
+	token := ""
 	for _, k := range agentwire.TokenEnvKeys(h) {
 		if env[k] != "" {
-			return AuthOK
+			token = env[k]
+			break
 		}
 	}
 	m.mu.Lock()
 	e, ok := m.auth[name]
 	m.mu.Unlock()
-	if ok && time.Since(e.at) < authTTL {
+	if ok && time.Since(e.at) < e.ttl {
 		return e.state
+	}
+	if token != "" {
+		return m.tokenState(ctx, name, h, token)
 	}
 	home := ""
 	if mode == AuthSeparate {
@@ -724,10 +739,31 @@ func (m *Manager) authState(ctx context.Context, name string, mode AuthMode, env
 	out := AuthState(st)
 	if err == nil {
 		m.mu.Lock()
-		m.auth[name] = authEntry{at: time.Now(), state: out}
+		m.auth[name] = authEntry{at: time.Now(), ttl: authTTL, state: out}
 		m.mu.Unlock()
 	}
 	return out
+}
+
+// tokenState asks the vendor whether the login token works. A token that
+// the vendor does not check, or no clear answer, counts as a login.
+func (m *Manager) tokenState(ctx context.Context, name string, h agentwire.Harness, token string) AuthState {
+	ctx, cancel := context.WithTimeout(ctx, tokenTimeout)
+	defer cancel()
+	e := authEntry{at: time.Now(), ttl: tokenTTL, state: AuthOK}
+	st, err := m.o.Facts.CheckToken(ctx, h, token)
+	switch {
+	case errors.Is(err, agentwire.ErrUnsupported):
+	case err != nil:
+		e.ttl = authTTL
+		m.log.Debug("check the login token", "harness", name, "err", err)
+	default:
+		e.state = AuthState(st)
+	}
+	m.mu.Lock()
+	m.auth[name] = e
+	m.mu.Unlock()
+	return e.state
 }
 
 // cachedLatest gives the known latest release, and starts a lookup when it

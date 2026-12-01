@@ -63,6 +63,9 @@ type StartSpec struct {
 	WorkingDir string `json:"working_dir,omitempty"`
 	// Command is the shell or script command. Empty is the login shell.
 	Command []string `json:"command,omitempty"`
+	// Cols and Rows are the start size of a pty session. Zero is 80 by 24.
+	Cols int `json:"cols,omitempty"`
+	Rows int `json:"rows,omitempty"`
 	// Env wins over the harness env and the visor env.
 	Env          map[string]string `json:"env,omitempty"`
 	Instructions string            `json:"instructions,omitempty"`
@@ -221,6 +224,9 @@ const (
 const reservedLabelPrefix = "visor."
 
 // Validate checks the spec before a start.
+// maxTermSize is the largest start size of a pty session.
+const maxTermSize = 1000
+
 func (s StartSpec) Validate() error {
 	if s.Kind == KindObserved {
 		return fmt.Errorf("%w: the visor does not start an observed session", ErrInvalid)
@@ -235,6 +241,9 @@ func (s StartSpec) Validate() error {
 	}
 	if s.Kind == KindWire && s.Harness == "" {
 		return fmt.Errorf("%w: a wire session needs a harness", ErrInvalid)
+	}
+	if s.Cols < 0 || s.Rows < 0 || s.Cols > maxTermSize || s.Rows > maxTermSize {
+		return fmt.Errorf("%w: the size %dx%d is not 0 to %d", ErrInvalid, s.Cols, s.Rows, maxTermSize)
 	}
 	for k := range s.Labels {
 		if strings.HasPrefix(k, reservedLabelPrefix) {

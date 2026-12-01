@@ -441,7 +441,11 @@ func (m *Manager) endLogin(name string, l *login, fail string) {
 		l.state.Phase = LoginVerifying
 		m.mu.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), verifyTimeout)
-		if m.freshAuth(ctx, name) != AuthOK {
+		switch m.freshAuth(ctx, name) {
+		case AuthOK:
+		case AuthExpired:
+			fail = "the vendor did not accept the new login; start the login again"
+		default:
 			fail = "the login did not finish"
 		}
 		cancel()
