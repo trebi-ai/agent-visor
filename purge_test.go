@@ -104,6 +104,45 @@ func TestSweep(t *testing.T) {
 	}
 }
 
+func TestSweepDropsLoginOutput(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	home := shortHome(t)
+	v := newPTYVisor(t, home, nil)
+	defer v.Close(context.Background())
+	start := func(script string, labels map[string]string) string {
+		s, err := v.start(ctx, StartSpec{Kind: KindPTY, Role: RoleScript, WorkingDir: t.TempDir(), Command: []string{"sh", "-c", script}, Labels: labels})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.ID
+	}
+	login := map[string]string{loginLabel: "fakeh"}
+	ended := start("echo fake-login-line; sleep 1", login) // a log from an older build: no login stopped it
+	other := start("echo other-line; sleep 1", nil)
+	running := start("read x", login)
+	waitState(t, v, ended, StateExited)
+	waitState(t, v, other, StateExited)
+	waitState(t, v, running, StateRunning)
+	log := func(id string) string { return filepath.Join(home, "sessions", id, "pty.log") }
+	if !exists(log(ended)) {
+		t.Fatal("no log before the sweep")
+	}
+	v.sweep(ctx)
+	if exists(log(ended)) || !exists(filepath.Join(home, "sessions", ended, "spec.json")) {
+		t.Fatalf("ended login: log %v, spec %v", exists(log(ended)), exists(filepath.Join(home, "sessions", ended, "spec.json")))
+	}
+	if _, err := v.Session(ctx, ended); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(log(other)) || !exists(log(running)) {
+		t.Fatalf("logs: other %v, running %v", exists(log(other)), exists(log(running)))
+	}
+	if err := v.dropOutput(ended); err != nil {
+		t.Fatalf("drop a missing log: %v", err)
+	}
+}
+
 func touchFile(t *testing.T, path string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {

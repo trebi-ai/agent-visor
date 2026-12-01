@@ -1025,8 +1025,8 @@ func (v *Visor) newestLocked(match func(*Session) bool) *record {
 	return out
 }
 
-// sweepLoop forgets old exited sessions and removes old fragment files,
-// now and then each hour.
+// sweepLoop forgets old exited sessions, removes old fragment files and the
+// output of ended logins, now and then each hour.
 func (v *Visor) sweepLoop() {
 	defer v.wg.Done()
 	t := time.NewTicker(time.Hour)
@@ -1056,6 +1056,7 @@ func (v *Visor) sweep(ctx context.Context) {
 	for _, id := range old {
 		v.forget(ctx, id)
 	}
+	v.dropLoginOutputs()
 	dir := filepath.Join(v.opts.Home, "fragments")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -1069,6 +1070,27 @@ func (v *Visor) sweep(ctx context.Context) {
 		}
 		if err := os.Remove(filepath.Join(dir, e.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			v.log.Warn("remove a fragment file", "file", e.Name(), "err", err)
+		}
+	}
+}
+
+// dropLoginOutputs removes the output log of each ended login session that
+// no running login still reads. A login log can hold a token.
+func (v *Visor) dropLoginOutputs() {
+	ended := map[string]string{}
+	v.mu.Lock()
+	for id, rec := range v.sessions {
+		if name := rec.s.Labels[loginLabel]; name != "" && rec.h == nil && !rec.s.State.Live() {
+			ended[id] = name
+		}
+	}
+	v.mu.Unlock()
+	for id, name := range ended {
+		if l, ok := v.harnesses.LoginState(name); ok && l.Session == id && l.Phase != harness.LoginDone && l.Phase != harness.LoginFailed {
+			continue
+		}
+		if err := v.dropOutput(id); err != nil {
+			v.log.Warn("drop the login output", "session_id", id, "err", err)
 		}
 	}
 }

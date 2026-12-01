@@ -331,8 +331,10 @@ func (t loginTerminal) Paste(ctx context.Context, id, text string) error {
 	return t.v.Paste(ctx, id, text)
 }
 
+// Stop ends the login session and removes its output log, which can hold a
+// token.
 func (t loginTerminal) Stop(ctx context.Context, id string) error {
-	return t.v.Stop(ctx, id)
+	return errors.Join(t.v.Stop(ctx, id), t.v.dropOutput(id))
 }
 
 // harnessInUse reports whether a live session uses the harness.

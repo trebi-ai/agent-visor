@@ -368,7 +368,8 @@ func (v *Visor) Paste(ctx context.Context, id, text string) error {
 }
 
 // Output gives the end of the terminal output of a session as plain text,
-// one ring long. It also works after the session ends.
+// one ring long. It also works after the session ends, but not for a login
+// session after the login ends.
 func (v *Visor) Output(ctx context.Context, id string) (string, error) {
 	rec, h, err := v.lookup(id)
 	if err != nil {
@@ -404,6 +405,15 @@ func (v *Visor) terminal(id string) (TextTerminal, error) {
 		return nil, fmt.Errorf("%w: session %s has no process", ErrState, id)
 	}
 	return nil, fmt.Errorf("%w: session %s has no terminal", ErrUnsupported, id)
+}
+
+// dropOutput removes the output log of a terminal session.
+func (v *Visor) dropOutput(id string) error {
+	pb, ok := v.backends[KindPTY].(*ptyBackend)
+	if !ok {
+		return nil
+	}
+	return pb.dropLog(id)
 }
 
 // View is the view of the attachment.

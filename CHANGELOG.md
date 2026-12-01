@@ -3,6 +3,8 @@
 ## v0.8.3 (2026-11-30)
 
 - Fixed: `Send` to a terminal session wrote the text and the return in one write. A TUI can take that write as a paste, and then the return does not submit the turn. Now the text goes as typed keys, or as a paste when it is longer than 4096 bytes or has a line break. The return goes as a write of its own. Trailing line breaks in the text do not go to the terminal.
+- Fixed: the visor kept the raw terminal output of a harness login in `sessions/<id>/pty.log` after the login ended. A login can print a long-lived token, so the token stayed on disk. Now the visor removes the output log of a login session when the login ends. The sweep, at start and each hour, removes the output log of each older login session that ended.
+- Changed: a terminal login calls `harness.Terminal.Stop` also when its session ended by itself, after its last read. `Output` of a login session gives an error after the login ends.
 
 ## v0.8.2 (2026-11-30)
 

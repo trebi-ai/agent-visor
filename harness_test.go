@@ -217,7 +217,8 @@ func TestHarnessTerminalLogin(t *testing.T) {
 		t.Run(fmt.Sprintf("socket=%v", overSocket), func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
-			var v api = loginVisor(t, t.TempDir())
+			home := t.TempDir()
+			var v api = loginVisor(t, home)
 			if overSocket {
 				sock := shortSocket(t)
 				ts := serveTest(t, v.(*Visor), sock)
@@ -267,7 +268,58 @@ func TestHarnessTerminalLogin(t *testing.T) {
 			if err != nil || h.Auth != AuthOK {
 				t.Fatalf("auth after login: %+v %v", h, err)
 			}
+			// The output of a login can hold a token; only the record stays.
+			dir := filepath.Join(home, "sessions", l.Session)
+			if exists(filepath.Join(dir, "pty.log")) || !exists(filepath.Join(dir, "spec.json")) {
+				t.Fatalf("after the login: log %v, spec %v", exists(filepath.Join(dir, "pty.log")), exists(filepath.Join(dir, "spec.json")))
+			}
+			if _, err := v.Session(ctx, l.Session); err != nil {
+				t.Fatal(err)
+			}
 		})
+	}
+}
+
+func TestCancelledLoginDropsOutput(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	home := t.TempDir()
+	v := loginVisor(t, home)
+	defer v.Close(context.Background())
+	if _, err := v.SetHarnessAuth(ctx, "fakeh", AuthSeparate); err != nil {
+		t.Fatal(err)
+	}
+	l, err := v.LoginHarness(ctx, "fakeh", LoginSpec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for !l.AwaitCode {
+		if time.Now().After(deadline) {
+			t.Fatalf("no code ask: %+v", l)
+		}
+		time.Sleep(50 * time.Millisecond)
+		if l, err = v.HarnessLogin(ctx, "fakeh"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := v.CancelHarnessLogin(ctx, "fakeh"); err != nil {
+		t.Fatal(err)
+	}
+	for l.Phase != LoginFailed {
+		if time.Now().After(deadline) {
+			t.Fatalf("login end: %+v", l)
+		}
+		time.Sleep(50 * time.Millisecond)
+		if l, err = v.HarnessLogin(ctx, "fakeh"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if exists(filepath.Join(home, "sessions", l.Session, "pty.log")) {
+		t.Fatal("the output of a cancelled login stays")
+	}
+	if _, err := v.Output(ctx, l.Session); err == nil {
+		t.Fatal("output of an ended login")
 	}
 }
 

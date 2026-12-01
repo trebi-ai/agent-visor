@@ -23,6 +23,10 @@ type fakeTerm struct {
 	n      int
 	procs  map[string]*fakeProc
 	writes []string
+	// stops has the sessions that the login stopped; late counts the reads
+	// of a stopped session.
+	stops []string
+	late  int
 }
 
 type fakeProc struct {
@@ -78,6 +82,9 @@ func (f *fakeTerm) Screen(_ context.Context, id string) (string, bool, error) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if slices.Contains(f.stops, id) {
+		f.late++
+	}
 	return p.out.String(), live, nil
 }
 
@@ -96,7 +103,17 @@ func (f *fakeTerm) Stop(_ context.Context, id string) error {
 	}
 	_ = p.cmd.Process.Kill() // it may have ended
 	<-p.done
+	f.mu.Lock()
+	f.stops = append(f.stops, id)
+	f.mu.Unlock()
 	return nil
+}
+
+// stopped gives the stopped sessions and the count of late reads.
+func (f *fakeTerm) stopped() ([]string, int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.stops), f.late
 }
 
 func (f *fakeTerm) write(id, how, text string) error {
@@ -157,13 +174,18 @@ func TestTerminalLoginCode(t *testing.T) {
 	if h, _ := r.m.Harness(ctx, "fakeh"); h.Auth != AuthOK || h.Login == nil {
 		t.Fatalf("after the login: %+v", h)
 	}
+	// The session ended by itself; the login still stops it, after its last read.
+	if stops, late := term.stopped(); !slices.Equal(stops, []string{l.Session}) || late != 0 {
+		t.Fatalf("stops %q, late reads %d", stops, late)
+	}
 }
 
 func TestTerminalLoginFailsAndCancels(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	ctx := t.Context()
-	r.m.o.Terminal = &fakeTerm{}
+	term := &fakeTerm{}
+	r.m.o.Terminal = term
 	r.m.o.Facts.LoginCommand = func(agentwire.Harness, agentwire.LoginOptions) ([]string, error) {
 		return []string{"fakeh", "auth", "paste"}, nil
 	}
@@ -173,7 +195,8 @@ func TestTerminalLoginFailsAndCancels(t *testing.T) {
 	if _, err := r.m.SetAuthMode(ctx, "fakeh", AuthSeparate); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.m.Login(ctx, "fakeh", LoginSpec{}); err != nil {
+	first, err := r.m.Login(ctx, "fakeh", LoginSpec{})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.m.LoginCode(ctx, "fakeh", "WRONG"); err != nil {
@@ -182,12 +205,16 @@ func TestTerminalLoginFailsAndCancels(t *testing.T) {
 	if l := waitLogin(t, r, "fakeh", LoginFailed); l.Error == "" {
 		t.Fatalf("no error: %+v", l)
 	}
-	if _, err := r.m.Login(ctx, "fakeh", LoginSpec{}); err != nil {
+	second, err := r.m.Login(ctx, "fakeh", LoginSpec{})
+	if err != nil {
 		t.Fatal(err)
 	}
 	r.m.CancelLogin(ctx, "fakeh")
 	if l := waitLogin(t, r, "fakeh", LoginFailed); l.Error != "the login was cancelled" {
 		t.Fatalf("cancel: %+v", l)
+	}
+	if stops, late := term.stopped(); !slices.Equal(stops, []string{first.Session, second.Session}) || late != 0 {
+		t.Fatalf("stops %q, late reads %d", stops, late)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -105,7 +106,7 @@ func (b *ptyBackend) Start(ctx context.Context, l Launch) (Handle, error) {
 	id := l.Session.ID
 	cfg := holder.Config{
 		ID: id, Socket: b.hs.socket(id), Command: argv, Dir: l.Dir, Env: env,
-		Log: filepath.Join(b.home, "sessions", id, "pty.log"), ExitFile: b.hs.exitFile(id),
+		Log: b.logPath(id), ExitFile: b.hs.exitFile(id),
 	}
 	exited, err := b.hs.spawn(ctx, cfg, nil)
 	if err != nil {
@@ -207,9 +208,21 @@ func (b *ptyBackend) track(id, vendor string, c *holder.Client, fresh bool) *pty
 	return h
 }
 
+func (b *ptyBackend) logPath(id string) string {
+	return filepath.Join(b.home, "sessions", id, "pty.log")
+}
+
+// dropLog removes the output log of a session. A missing log is not an error.
+func (b *ptyBackend) dropLog(id string) error {
+	if err := os.Remove(b.logPath(id)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("drop the output of %s: %w", id, err)
+	}
+	return nil
+}
+
 // logTail gives the end of the output log of a session, one ring long.
 func (b *ptyBackend) logTail(id string) ([]byte, error) {
-	f, err := os.Open(filepath.Join(b.home, "sessions", id, "pty.log"))
+	f, err := os.Open(b.logPath(id))
 	if err != nil {
 		return nil, err
 	}

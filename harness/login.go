@@ -70,6 +70,8 @@ type Terminal interface {
 	// Paste writes text as one paste, in bracketed paste markers when the
 	// program asks for them.
 	Paste(ctx context.Context, id, text string) error
+	// Stop ends the session. A login calls it once at its end, also when the
+	// session ended by itself, and reads nothing from the session after it.
 	Stop(ctx context.Context, id string) error
 }
 
@@ -363,10 +365,8 @@ func (m *Manager) watchTerminal(ctx context.Context, name string, l *login) {
 		fail := l.state.Error
 		m.mu.Unlock()
 		if !live || fail != "" {
-			if live {
-				if err := m.o.Terminal.Stop(ctx, id); err != nil {
-					m.log.Debug("stop the login terminal", "harness", name, "err", err)
-				}
+			if err := m.o.Terminal.Stop(ctx, id); err != nil {
+				m.log.Debug("stop the login terminal", "harness", name, "err", err)
 			}
 			m.endLogin(name, l, fail)
 			return
