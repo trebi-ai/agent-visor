@@ -96,6 +96,9 @@ type LimitWindow struct {
 	Minutes     int       `json:"minutes,omitempty"`
 	UsedPercent float64   `json:"used_percent"`
 	ResetsAt    time.Time `json:"resets_at,omitzero"`
+	// Below is an upper bound. When it is above 0, the use is below Below
+	// percent and UsedPercent is 0.
+	Below float64 `json:"below,omitempty"`
 }
 
 // Launch is what a session start needs from the harness.
@@ -116,6 +119,7 @@ type Wire interface {
 	Detect(ctx context.Context, h agentwire.Harness) (agentwire.Detection, error)
 	Version(ctx context.Context, bin string) string
 	Models(ctx context.Context, h agentwire.Harness, q agentwire.ModelQuery) ([]agentwire.ModelInfo, error)
+	Limits(ctx context.Context, h agentwire.Harness, q agentwire.ModelQuery) (agentwire.Limits, error)
 	LatestVersion(ctx context.Context, h agentwire.Harness) (string, error)
 	InvalidateModels(h agentwire.Harness)
 	Asset(ctx context.Context, h agentwire.Harness, version, goos, goarch string) (agentwire.Asset, error)
@@ -541,6 +545,34 @@ func (m *Manager) Models(ctx context.Context, name string) ([]Model, error) {
 		out = append(out, modelOf(h, mi))
 	}
 	return out, nil
+}
+
+// Limits reads the plan limits of the account of a harness with a short-lived
+// child that has the home and the env of the harness. It keeps the result.
+func (m *Manager) Limits(ctx context.Context, name string) (Limits, error) {
+	l, err := m.Launch(ctx, name)
+	if err != nil {
+		return Limits{}, err
+	}
+	if !m.known(name) {
+		return Limits{}, fmt.Errorf("harness %s: %w", name, ErrNotFound)
+	}
+	got, err := m.wire.Limits(ctx, m.kind(name), agentwire.ModelQuery{Binary: l.Binary, Home: l.Home, Env: l.Env})
+	if err != nil {
+		return Limits{}, fmt.Errorf("limits of %s: %w", name, err)
+	}
+	out := LimitsOf(got)
+	m.SetLimits(ctx, name, out)
+	return out, nil
+}
+
+// LimitsOf converts agent-wire plan limits.
+func LimitsOf(l agentwire.Limits) Limits {
+	out := Limits{Plan: l.Plan, Rejected: l.Rejected}
+	for _, w := range l.Windows {
+		out.Windows = append(out.Windows, LimitWindow{Key: w.Key, Scope: w.Scope, Minutes: w.Minutes, UsedPercent: w.UsedPercent, ResetsAt: w.ResetsAt, Below: w.Below})
+	}
+	return out
 }
 
 // SetLimits keeps the last plan limits that a session of the harness saw.

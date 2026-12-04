@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -55,6 +56,8 @@ type fakeWire struct {
 	lookups atomic.Int32
 	// asset answers Asset. Nil means that the vendor has no download.
 	asset func(version string) (agentwire.Asset, error)
+	// limits answers Limits and gets the query. Nil means no limits.
+	limits func(q agentwire.ModelQuery) (agentwire.Limits, error)
 }
 
 type rig struct {
@@ -90,6 +93,16 @@ func (w *fakeWire) Version(ctx context.Context, bin string) string {
 
 func (w *fakeWire) Models(context.Context, agentwire.Harness, agentwire.ModelQuery) ([]agentwire.ModelInfo, error) {
 	return []agentwire.ModelInfo{{ID: "big", Default: true}, {ID: "small"}}, nil
+}
+
+func (w *fakeWire) Limits(_ context.Context, _ agentwire.Harness, q agentwire.ModelQuery) (agentwire.Limits, error) {
+	w.mu.Lock()
+	f := w.limits
+	w.mu.Unlock()
+	if f == nil {
+		return agentwire.Limits{}, agentwire.ErrUnsupported
+	}
+	return f(q)
 }
 
 func (w *fakeWire) LatestVersion(context.Context, agentwire.Harness) (string, error) {
@@ -261,6 +274,65 @@ func TestSystemInstallAndLatest(t *testing.T) {
 	models, err := r.m.Models(ctx, "fakeh")
 	if err != nil || len(models) != 2 || models[0].ID != "big" || !models[0].Default {
 		t.Fatalf("models: %+v %v", models, err)
+	}
+}
+
+func TestLimitsReadWithHomeAndEnv(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	ctx := t.Context()
+	if _, err := r.m.Limits(ctx, "nope"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("an unknown harness: %v", err)
+	}
+	if _, err := r.m.Limits(ctx, "fakeh"); !errors.Is(err, agentwire.ErrUnsupported) {
+		t.Fatalf("a harness with no limits: %v", err)
+	}
+	if _, err := r.m.Install(ctx, "fakeh", "1.0.0"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.m.SetAuthMode(ctx, "fakeh", AuthSeparate); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.SetEnv(ctx, "fakeh", map[string]string{"FAKEH_API_KEY": secret}); err != nil {
+		t.Fatal(err)
+	}
+	reset := time.Date(2026, 12, 4, 15, 0, 0, 0, time.UTC)
+	var got agentwire.ModelQuery
+	r.wire.mu.Lock()
+	r.wire.limits = func(q agentwire.ModelQuery) (agentwire.Limits, error) {
+		got = q
+		return agentwire.Limits{Plan: "max", Windows: []agentwire.LimitWindow{
+			{Key: "five_hour", Minutes: 300, UsedPercent: 42, ResetsAt: reset},
+			{Key: "weekly", Below: 75},
+		}}, nil
+	}
+	r.wire.mu.Unlock()
+	l, err := r.m.Limits(ctx, "fakeh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(r.home, "harness", "fakeh")
+	if got.Home != home || got.Env["FAKEH_API_KEY"] != secret || got.Binary == "" {
+		t.Fatalf("query: %+v", got)
+	}
+	want := Limits{Plan: "max", Windows: []LimitWindow{
+		{Key: "five_hour", Minutes: 300, UsedPercent: 42, ResetsAt: reset},
+		{Key: "weekly", Below: 75},
+	}}
+	if !reflect.DeepEqual(l, want) {
+		t.Fatalf("limits: %+v", l)
+	}
+	h, err := r.m.Harness(ctx, "fakeh")
+	if err != nil || !reflect.DeepEqual(h.Limits, &want) {
+		t.Fatalf("kept limits: %+v %v", h.Limits, err)
+	}
+	r.wire.mu.Lock()
+	r.wire.limits = func(agentwire.ModelQuery) (agentwire.Limits, error) {
+		return agentwire.Limits{}, agentwire.ErrLimitsUnavailable
+	}
+	r.wire.mu.Unlock()
+	if _, err := r.m.Limits(ctx, "fakeh"); !errors.Is(err, agentwire.ErrLimitsUnavailable) {
+		t.Fatalf("a login with no limits: %v", err)
 	}
 }
 

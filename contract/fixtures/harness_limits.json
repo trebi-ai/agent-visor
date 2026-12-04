@@ -1,0 +1,18 @@
+{
+  "plan": "max",
+  "windows": [
+    {
+      "key": "five_hour",
+      "minutes": 300,
+      "used_percent": 42,
+      "resets_at": "2026-10-30T12:00:00Z"
+    },
+    {
+      "key": "weekly",
+      "scope": "opus",
+      "minutes": 10080,
+      "used_percent": 0,
+      "below": 75
+    }
+  ]
+}

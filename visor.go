@@ -162,6 +162,9 @@ var (
 	// ErrDownload means that the download of a harness failed: the network,
 	// an HTTP status of 400 or more, a wrong size, or a wrong checksum.
 	ErrDownload = errors.New("agentvisor: download failed")
+	// ErrLimitsUnavailable means that the harness reads plan limits, but
+	// this login gets no numbers, for example a saved key.
+	ErrLimitsUnavailable = errors.New("visor: plan limits are not available for this login")
 )
 
 // New opens the visor in home, recovers the sessions of the last run, and

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -30,6 +31,8 @@ type captureHandle struct {
 	ch       chan Event
 	once     sync.Once
 	onAnswer func(*captureHandle)
+	// limits answers Limits. Nil gives ErrUnsupported.
+	limits func() (agentwire.Limits, error)
 }
 
 func (b *captureBackend) Kind() Kind { return kindCapture }
@@ -67,6 +70,13 @@ func (h *captureHandle) Answer(context.Context, string, Answer) error {
 	return nil
 }
 func (h *captureHandle) Events() <-chan Event { return h.ch }
+
+func (h *captureHandle) Limits(context.Context) (agentwire.Limits, error) {
+	if h.limits == nil {
+		return agentwire.Limits{}, agentwire.ErrUnsupported
+	}
+	return h.limits()
+}
 
 func (h *captureHandle) Close(context.Context) error {
 	h.once.Do(func() { close(h.ch) })
@@ -405,6 +415,138 @@ func TestClaimAfterHandleEnd(t *testing.T) {
 	}
 }
 
+func TestHarnessLimitsLiveSession(t *testing.T) {
+	t.Parallel()
+	var child atomic.Int32
+	v, c := newLimitsVisor(t, limitsDriver{FakeDriver: agentwire.FakeDriver{Limits: &testLimits, Script: scriptTurns}, child: &child})
+	ctx := t.Context()
+	s, err := v.Start(ctx, StartSpec{Harness: "claude", WorkingDir: t.TempDir(), Prompt: "hi"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, v, s.ID, StateIdle)
+	for name, host := range map[string]interface {
+		HarnessLimits(context.Context, string) (Limits, error)
+	}{"visor": v, "client": c} {
+		l, err := host.HarnessLimits(ctx, "claude")
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if l.Plan != "max" || len(l.Windows) != 2 || l.Windows[0].UsedPercent != 42 || l.Windows[1].Below != 75 {
+			t.Fatalf("%s: limits %+v", name, l)
+		}
+	}
+	if n := child.Load(); n != 0 {
+		t.Fatalf("%d child reads, want none", n)
+	}
+	h, err := v.Harness(ctx, "claude")
+	if err != nil || h.Limits == nil || h.Limits.Windows[1].Below != 75 {
+		t.Fatalf("kept limits: %+v %v", h.Limits, err)
+	}
+}
+
+func TestHarnessLimitsTokenSessionSkipped(t *testing.T) {
+	t.Parallel()
+	var child atomic.Int32
+	live := func() (agentwire.Limits, error) { return agentwire.Limits{Plan: "session"}, nil }
+	v, _ := newLimitsVisor(t, limitsDriver{FakeDriver: agentwire.FakeDriver{Limits: &testLimits, Script: scriptTurns}, child: &child, live: live})
+	ctx := t.Context()
+	key := agentwire.TokenEnvKeys("claude")[0]
+	s, err := v.Start(ctx, StartSpec{Harness: "claude", WorkingDir: t.TempDir(), Prompt: "hi", Env: map[string]string{key: "tok"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, v, s.ID, StateIdle)
+	l, err := v.HarnessLimits(ctx, "claude")
+	if err != nil || l.Plan != "max" || child.Load() != 1 {
+		t.Fatalf("limits %+v, %d child reads, err %v", l, child.Load(), err)
+	}
+}
+
+func TestHarnessLimitsFallsBackToChild(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	t.Run("no session", func(t *testing.T) {
+		t.Parallel()
+		var child atomic.Int32
+		v, _ := newLimitsVisor(t, limitsDriver{FakeDriver: agentwire.FakeDriver{Limits: &testLimits, Script: scriptTurns}, child: &child})
+		if l, err := v.HarnessLimits(ctx, "claude"); err != nil || l.Plan != "max" || child.Load() != 1 {
+			t.Fatalf("limits %+v, %d child reads, err %v", l, child.Load(), err)
+		}
+	})
+	t.Run("session with no limits", func(t *testing.T) {
+		t.Parallel()
+		var child atomic.Int32
+		unsupported := func() (agentwire.Limits, error) { return agentwire.Limits{}, agentwire.ErrUnsupported }
+		v, _ := newLimitsVisor(t, limitsDriver{FakeDriver: agentwire.FakeDriver{Limits: &testLimits, Script: scriptTurns}, child: &child, live: unsupported})
+		s, err := v.Start(ctx, StartSpec{Harness: "claude", WorkingDir: t.TempDir(), Prompt: "hi"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitState(t, v, s.ID, StateIdle)
+		if l, err := v.HarnessLimits(ctx, "claude"); err != nil || l.Plan != "max" || child.Load() != 1 {
+			t.Fatalf("limits %+v, %d child reads, err %v", l, child.Load(), err)
+		}
+	})
+	t.Run("old holder", func(t *testing.T) {
+		t.Parallel()
+		var child atomic.Int32
+		b := &captureBackend{}
+		v, _ := newLimitsVisor(t, limitsDriver{FakeDriver: agentwire.FakeDriver{Limits: &testLimits, Script: scriptTurns}, child: &child}, b)
+		s, err := v.Start(ctx, StartSpec{Kind: kindCapture, Harness: "claude", WorkingDir: t.TempDir()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.mu.Lock()
+		b.handles[0].limits = func() (agentwire.Limits, error) { return agentwire.Limits{}, errors.New(`holder: unknown op "limits"`) }
+		b.mu.Unlock()
+		if l, err := v.HarnessLimits(ctx, "claude"); err != nil || l.Plan != "max" || child.Load() != 1 {
+			t.Fatalf("session %s: limits %+v, %d child reads, err %v", s.ID, l, child.Load(), err)
+		}
+	})
+}
+
+func TestHarnessLimitsUnavailable(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	t.Run("session", func(t *testing.T) {
+		t.Parallel()
+		var child atomic.Int32
+		none := func() (agentwire.Limits, error) { return agentwire.Limits{}, agentwire.ErrLimitsUnavailable }
+		v, c := newLimitsVisor(t, limitsDriver{FakeDriver: agentwire.FakeDriver{Script: scriptTurns}, child: &child, live: none})
+		s, err := v.Start(ctx, StartSpec{Harness: "claude", WorkingDir: t.TempDir(), Prompt: "hi"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitState(t, v, s.ID, StateIdle)
+		for name, host := range map[string]interface {
+			HarnessLimits(context.Context, string) (Limits, error)
+		}{"visor": v, "client": c} {
+			if _, err := host.HarnessLimits(ctx, "claude"); !errors.Is(err, ErrLimitsUnavailable) || errors.Is(err, ErrUnsupported) {
+				t.Fatalf("%s: %v", name, err)
+			}
+		}
+		if child.Load() != 0 {
+			t.Fatalf("%d child reads, want none", child.Load())
+		}
+	})
+	t.Run("child", func(t *testing.T) {
+		t.Parallel()
+		var child atomic.Int32
+		v, c := newLimitsVisor(t, limitsDriver{FakeDriver: agentwire.FakeDriver{}, child: &child})
+		for name, host := range map[string]interface {
+			HarnessLimits(context.Context, string) (Limits, error)
+		}{"visor": v, "client": c} {
+			if _, err := host.HarnessLimits(ctx, "claude"); !errors.Is(err, ErrUnsupported) {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if _, err := host.HarnessLimits(ctx, "nope"); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("%s: unknown harness: %v", name, err)
+			}
+		}
+	})
+}
+
 // loginVisor is a visor with a fake harness whose login runs in a PTY. The
 // login asks for a code, and the code XYZ logs it in.
 func loginVisor(t *testing.T, home string) *Visor {
@@ -455,4 +597,53 @@ echo 1.0.0
 		t.Fatal(err)
 	}
 	return v
+}
+
+// limitsDriver is a fake driver that counts the reads of a short-lived
+// child. live replaces the read of the session when it is set.
+type limitsDriver struct {
+	agentwire.FakeDriver
+	child *atomic.Int32
+	live  func() (agentwire.Limits, error)
+}
+
+func (d limitsDriver) ReadLimits(ctx context.Context, q agentwire.ModelQuery) (agentwire.Limits, error) {
+	d.child.Add(1)
+	return d.FakeDriver.ReadLimits(ctx, q)
+}
+
+func (d limitsDriver) Start(ctx context.Context, req agentwire.StartRequest) (agentwire.Session, error) {
+	s, err := d.FakeDriver.Start(ctx, req)
+	if err != nil || d.live == nil {
+		return s, err
+	}
+	return liveLimits{s, d.live}, nil
+}
+
+type liveLimits struct {
+	agentwire.Session
+	read func() (agentwire.Limits, error)
+}
+
+func (s liveLimits) ReadLimits(context.Context) (agentwire.Limits, error) { return s.read() }
+
+var testLimits = agentwire.Limits{Plan: "max", Windows: []agentwire.LimitWindow{
+	{Key: "five_hour", Minutes: 300, UsedPercent: 42},
+	{Key: "weekly", Minutes: 10080, Below: 75},
+}}
+
+// newLimitsVisor serves a visor whose claude driver is d, and dials it.
+func newLimitsVisor(t *testing.T, d agentwire.Driver, backends ...Backend) (*Visor, *Client) {
+	t.Helper()
+	v, err := New(t.Context(), Options{
+		Home: t.TempDir(), Backends: backends, Drivers: map[string]agentwire.Driver{"claude": d},
+		Harness: HarnessOptions{Names: []string{"claude"}, Path: t.TempDir(), Node: HarnessNodeOptions{Off: true}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = v.Close(context.Background()) }) // test cleanup
+	sock := shortSocket(t)
+	serveTest(t, v, sock)
+	return v, dialTest(t, sock)
 }

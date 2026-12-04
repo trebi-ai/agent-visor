@@ -3,6 +3,7 @@ package agentvisor
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -60,6 +61,27 @@ func TestWireHolderEndsAtIdle(t *testing.T) {
 		t.Fatalf("%d user events, want 2", n)
 	}
 	checkSessionSeq(t, v, s.ID)
+}
+
+// TestWireHolderReadsLimits reads the plan limits through a holder in a turn.
+func TestWireHolderReadsLimits(t *testing.T) {
+	t.Parallel()
+	home := shortHome(t)
+	raw, err := json.Marshal(testLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := newHeldVisor(t, home, scriptGate, map[string]string{"GATE": filepath.Join(home, "never"), agentwire.FakeLimitsEnv: string(raw)})
+	defer v.Close(context.Background())
+	s, err := v.Start(t.Context(), StartSpec{Harness: "fake", WorkingDir: t.TempDir(), Prompt: "hi"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, v, s.ID, StateRunning)
+	l, err := v.HarnessLimits(t.Context(), "fake")
+	if err != nil || l.Plan != "max" || l.Windows[1].Below != 75 {
+		t.Fatalf("limits through the holder: %+v %v", l, err)
+	}
 }
 
 // TestWireHolderSurvivesVisorKill kills a visor process in a turn. The turn

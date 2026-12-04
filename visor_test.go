@@ -64,6 +64,7 @@ type api interface {
 	WriteHarnessFile(ctx context.Context, name, key, content, ifMatch string) (FileContent, error)
 	LogoutHarness(ctx context.Context, name string) error
 	HarnessModels(ctx context.Context, name string) ([]Model, error)
+	HarnessLimits(ctx context.Context, name string) (Limits, error)
 	SetHarnessEnv(ctx context.Context, name string, env map[string]string) error
 	Close(ctx context.Context) error
 }

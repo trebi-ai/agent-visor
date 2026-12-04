@@ -179,6 +179,14 @@ func (f *fakeVisor) OwnHarnessFile(context.Context, string, string, agentvisor.O
 
 func (f *fakeVisor) LogoutHarness(context.Context, string) error { return agentvisor.ErrUnsupported }
 
+func (f *fakeVisor) HarnessLimits(context.Context, string) (agentvisor.Limits, error) {
+	reset := time.Date(2026, 12, 4, 15, 0, 0, 0, time.UTC)
+	return agentvisor.Limits{Plan: "max", Windows: []agentvisor.LimitWindow{
+		{Key: "five_hour", UsedPercent: 42, ResetsAt: reset},
+		{Key: "weekly", Scope: "opus", Below: 75},
+	}}, nil
+}
+
 func (f *fakeVisor) HarnessModels(context.Context, string) ([]agentvisor.Model, error) {
 	return []agentvisor.Model{
 		{ID: "opus", Name: "Opus", Default: true, Efforts: []string{"low", "medium", "high"}},
@@ -215,6 +223,7 @@ func TestGolden(t *testing.T) {
 		"harness_ls.json":    {"--json", "harness", "ls"},
 		"harness_show.txt":   {"harness", "show", "claude"},
 		"harness_models.txt": {"harness", "models", "claude"},
+		"harness_limits.txt": {"harness", "limits", "claude"},
 		"harness_login.txt":  {"harness", "login", "codex"},
 		"harness_files.txt":  {"harness", "files", "claude"},
 	} {

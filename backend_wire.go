@@ -63,6 +63,9 @@ var (
 	_ Backend = (*wireBackend)(nil)
 	_ Handle  = (*wireHandle)(nil)
 	_ Handle  = (*heldWire)(nil)
+
+	_ limitsReader = (*wireHandle)(nil)
+	_ limitsReader = (*heldWire)(nil)
 )
 
 // errHolderEnding means that the wire holder ends at idle. The visor waits
@@ -289,6 +292,15 @@ func (h *wireHandle) Close(ctx context.Context) error {
 
 func (h *wireHandle) Events() <-chan Event { return h.ch }
 
+// Limits reads the plan limits through the session.
+func (h *wireHandle) Limits(ctx context.Context) (agentwire.Limits, error) {
+	r, ok := h.s.(agentwire.SessionLimits)
+	if !ok {
+		return agentwire.Limits{}, fmt.Errorf("%w: the session of %s reads no limits", agentwire.ErrUnsupported, h.id)
+	}
+	return r.ReadLimits(ctx)
+}
+
 func (h *wireHandle) pump() {
 	defer close(h.ch)
 	for e := range h.s.Events() {
@@ -328,6 +340,23 @@ func (h *heldWire) Answer(ctx context.Context, requestID string, a Answer) error
 	d := a.wire()
 	_, err := h.call(ctx, holder.Call{Op: holder.OpAnswer, RequestID: requestID, Decision: &d})
 	return err
+}
+
+// Limits reads the plan limits through the session in the holder. An old
+// holder answers an unknown op, and the caller falls back to a child.
+func (h *heldWire) Limits(ctx context.Context) (agentwire.Limits, error) {
+	r, err := h.call(ctx, holder.Call{Op: holder.OpLimits})
+	switch {
+	case r.Code == holder.CodeUnsupported:
+		return agentwire.Limits{}, fmt.Errorf("%w: %s", agentwire.ErrUnsupported, r.Error)
+	case r.Code == holder.CodeLimitsUnavailable:
+		return agentwire.Limits{}, agentwire.ErrLimitsUnavailable
+	case err != nil:
+		return agentwire.Limits{}, fmt.Errorf("limits of %s: %w", h.id, err)
+	case r.Limits == nil:
+		return agentwire.Limits{}, fmt.Errorf("limits of %s: the holder sent no limits", h.id)
+	}
+	return *r.Limits, nil
 }
 
 // Close ends the session and waits for the holder to report the exit.

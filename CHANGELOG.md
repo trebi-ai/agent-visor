@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.10.0 (2026-12-04)
+
+- Added: `Visor.HarnessLimits` and `Client.HarnessLimits` read the plan limits of a harness. The route is `GET /v1/harnesses/{name}/limits`. The CLI command is `harness limits <name>`.
+- Added: a live session of the harness reads the limits with no new process, when the session uses the same account. A session with its own login token in `EnvKeys` does not count. Without such a session, or when the read fails, a short-lived child with the home and the env of the harness reads them. The visor keeps the result in `Harness.Limits`.
+- Added: the error `ErrLimitsUnavailable` and the socket code `limits_unavailable` (HTTP 409). They mean that the harness reads limits, but this login gets no numbers, for example a saved key. A harness that reads no limits gives `ErrUnsupported`.
+- Added: the holder op `limits` with `Reply.Limits`, and the reply codes `unsupported` and `limits_unavailable`. The holder protocol stays at 2. A holder of an older build answers an unknown op, and the visor then uses a child.
+- Added: `LimitWindow.Below` is an upper bound. When it is above 0, the use is below that percent. The limits event and the schema carry it.
+- Changed: `harness.Wire` has the method `Limits`. A fake of `Wire` in a test needs it.
+- Requires agent-wire v0.18.0.
+
 ## v0.9.0 (2026-12-01)
 
 - Fixed: a Claude terminal login could still keep a short `setup-token` token, and the login then reported done. Each run then failed with 401. Now a login terminal is 500 columns wide, so the token stays on one line.

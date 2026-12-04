@@ -275,6 +275,41 @@ func TestWireResumeSetsSessionID(t *testing.T) {
 	}
 }
 
+func TestHolderLimitsOp(t *testing.T) {
+	t.Parallel()
+	want := agentwire.Limits{Plan: "max", Windows: []agentwire.LimitWindow{{Key: "five_hour", Minutes: 300, Below: 90}}}
+	for name, tc := range map[string]struct {
+		d    agentwire.Driver
+		code string
+		err  bool
+	}{
+		"limits":        {d: agentwire.FakeDriver{Limits: &want, Script: wireTurns}},
+		"unsupported":   {d: limitsDriver{err: agentwire.ErrUnsupported}, code: CodeUnsupported, err: true},
+		"no reader":     {d: limitsDriver{plain: true}, code: CodeUnsupported, err: true},
+		"unavailable":   {d: limitsDriver{err: agentwire.ErrLimitsUnavailable}, code: CodeLimitsUnavailable, err: true},
+		"other failure": {d: limitsDriver{err: errors.New("transport")}, err: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := callOnce(t, tc.d, Call{Op: OpLimits})
+			if r.Code != tc.code || (r.Error != "") != tc.err {
+				t.Fatalf("reply: %+v", r)
+			}
+			if tc.err == (r.Limits != nil) || (r.Limits != nil && !reflect.DeepEqual(*r.Limits, want)) {
+				t.Fatalf("limits: %+v", r.Limits)
+			}
+		})
+	}
+}
+
+func TestHolderUnknownOp(t *testing.T) {
+	t.Parallel()
+	r := callOnce(t, agentwire.FakeDriver{Script: wireTurns}, Call{Op: "bogus"})
+	if r.Code != "" || !strings.Contains(r.Error, "unknown op") {
+		t.Fatalf("reply: %+v", r)
+	}
+}
+
 func dialFrom(t *testing.T, path string, from Cursor) *Client {
 	t.Helper()
 	c, err := Dial(t.Context(), path, from)
@@ -305,4 +340,64 @@ func finishCall(s *wireServer) {
 	case s.callDone <- struct{}{}:
 	default:
 	}
+}
+
+// limitsDriver gives a session whose ReadLimits returns err, or a session
+// with no ReadLimits when plain is set.
+type limitsDriver struct {
+	agentwire.FakeDriver
+	err   error
+	plain bool
+}
+
+func (d limitsDriver) Start(ctx context.Context, req agentwire.StartRequest) (agentwire.Session, error) {
+	s, err := d.FakeDriver.Start(ctx, req)
+	switch {
+	case err != nil:
+		return nil, err
+	case d.plain:
+		return struct{ agentwire.Session }{s}, nil
+	case d.err != nil:
+		return failingLimits{s, d.err}, nil
+	}
+	return s, nil
+}
+
+type failingLimits struct {
+	agentwire.Session
+	err error
+}
+
+func (s failingLimits) ReadLimits(context.Context) (agentwire.Limits, error) {
+	return agentwire.Limits{}, s.err
+}
+
+// callOnce runs a holder, sends one call, and ends the holder.
+func callOnce(t *testing.T, d agentwire.Driver, c Call) Reply {
+	t.Helper()
+	cfg := wireConfig(t, "w9")
+	cfg.Wire.Drivers = map[string]agentwire.Driver{"fake": d}
+	errc := make(chan error, 1)
+	go func() { errc <- Run(t.Context(), cfg) }()
+	cl := dial(t, cfg.Socket)
+	defer cl.Close()
+	c.ID = 1
+	if err := cl.Call(c); err != nil {
+		t.Fatal(err)
+	}
+	var reply Reply
+	var out bytes.Buffer
+	readUntil(t, cl, &out, func(m Msg) bool {
+		reply = m.Reply
+		return m.Type == MsgReply
+	})
+	if err := cl.Call(Call{ID: 2, Op: OpClose}); err != nil {
+		t.Fatal(err)
+	}
+	readUntil(t, cl, &out, func(m Msg) bool { return m.Type == MsgExit })
+	_ = cl.Close() // the holder ends when the peer leaves
+	if err := <-errc; err != nil {
+		t.Fatal(err)
+	}
+	return reply
 }
