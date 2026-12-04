@@ -362,8 +362,29 @@ func (s *wireServer) do(c Call, r *Reply) error {
 	case OpClose:
 		s.closeSession(false)
 		return nil
+	case OpLimits:
+		return s.limits(ctx, r)
 	}
 	return fmt.Errorf("holder: unknown op %q", c.Op)
+}
+
+// limits reads the plan limits through the session.
+func (s *wireServer) limits(ctx context.Context, r *Reply) error {
+	sl, ok := s.sess.(agentwire.SessionLimits)
+	if !ok {
+		r.Code = CodeUnsupported
+		return errors.New("holder: the session reads no limits")
+	}
+	l, err := sl.ReadLimits(ctx)
+	switch {
+	case err == nil:
+		r.Limits = &l
+	case errors.Is(err, agentwire.ErrUnsupported):
+		r.Code = CodeUnsupported
+	case errors.Is(err, agentwire.ErrLimitsUnavailable):
+		r.Code = CodeLimitsUnavailable
+	}
+	return err
 }
 
 // send delivers a prompt. A turn that ended while the send ran ends the

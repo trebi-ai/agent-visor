@@ -42,6 +42,7 @@
   "POST /v1/harnesses/{name}/login/token",
   "POST /v1/harnesses/{name}/logout",
   "GET /v1/harnesses/{name}/models",
+  "GET /v1/harnesses/{name}/limits",
   "PUT /v1/harnesses/{name}/env",
   "GET /v1/harnesses/{name}/files",
   "GET /v1/harnesses/{name}/files/{key}",

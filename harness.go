@@ -4,10 +4,23 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"time"
+
+	agentwire "github.com/trebi-ai/agent-wire"
 
 	"github.com/trebi-ai/agent-visor/harness"
 )
+
+// limitsLiveTimeout bounds a read through a live session. A longer read
+// falls back to a short-lived child.
+const limitsLiveTimeout = 20 * time.Second
+
+// limitsReader is a handle that reads the plan limits through its session.
+type limitsReader interface {
+	Limits(ctx context.Context) (agentwire.Limits, error)
+}
 
 // Harness is one vendor agent CLI on this machine.
 type Harness = harness.Harness
@@ -239,6 +252,63 @@ func (v *Visor) HarnessModels(ctx context.Context, name string) ([]Model, error)
 	return out, mapHarnessErr(err)
 }
 
+// HarnessLimits reads the plan limits of a harness. A live session of the
+// harness that uses the same account reads them with no new process. Else a
+// short-lived child reads them. The visor keeps the result and sends a
+// harness.changed event when it changes.
+func (v *Visor) HarnessLimits(ctx context.Context, name string) (Limits, error) {
+	if v.isClosed() {
+		return Limits{}, ErrClosed
+	}
+	if l, ok, err := v.sessionLimits(ctx, name); ok {
+		return l, err
+	}
+	out, err := v.harnesses.Limits(ctx, name)
+	return out, mapHarnessErr(err)
+}
+
+// sessionLimits reads through a live session of the harness. ok is false
+// when no session can answer, and the caller falls back to a child.
+func (v *Visor) sessionLimits(ctx context.Context, name string) (Limits, bool, error) {
+	kind := agentwire.Harness(v.harnesses.Base(name))
+	token := agentwire.TokenEnvKeys(kind)
+	type cand struct {
+		at time.Time
+		r  limitsReader
+	}
+	var cands []cand
+	v.mu.Lock()
+	for _, rec := range v.sessions {
+		r, isReader := rec.h.(limitsReader)
+		if !isReader || rec.s.Harness != name || !rec.s.State.Live() {
+			continue
+		}
+		if slices.ContainsFunc(rec.s.EnvKeys, func(k string) bool { return slices.Contains(token, k) }) {
+			continue
+		}
+		cands = append(cands, cand{rec.s.CreatedAt, r})
+	}
+	v.mu.Unlock()
+	slices.SortFunc(cands, func(a, b cand) int { return a.at.Compare(b.at) })
+	for _, c := range cands {
+		rctx, cancel := context.WithTimeout(ctx, limitsLiveTimeout)
+		l, rerr := c.r.Limits(rctx)
+		cancel()
+		switch {
+		case rerr == nil:
+			out := harness.LimitsOf(l)
+			v.harnesses.SetLimits(ctx, name, out)
+			return out, true, nil
+		case errors.Is(rerr, agentwire.ErrLimitsUnavailable):
+			return Limits{}, true, mapHarnessErr(fmt.Errorf("limits of %s: %w", name, rerr))
+		case ctx.Err() != nil:
+			return Limits{}, true, ctx.Err()
+		}
+		v.log.Debug("read the limits through a session", "harness", name, "err", rerr)
+	}
+	return Limits{}, false, nil
+}
+
 // SetHarnessEnv replaces the env of a harness. Each session of the harness
 // gets it, under the session env. An empty env removes it.
 func (v *Visor) SetHarnessEnv(ctx context.Context, name string, env map[string]string) error {
@@ -382,6 +452,10 @@ func mapHarnessErr(err error) error {
 	case errors.Is(err, harness.ErrDownload):
 		return fmt.Errorf("%w: %w", ErrDownload, err)
 	case errors.Is(err, harness.ErrUnsupported):
+		return fmt.Errorf("%w: %w", ErrUnsupported, err)
+	case errors.Is(err, agentwire.ErrLimitsUnavailable):
+		return fmt.Errorf("%w: %w", ErrLimitsUnavailable, err)
+	case errors.Is(err, agentwire.ErrUnsupported):
 		return fmt.Errorf("%w: %w", ErrUnsupported, err)
 	default:
 		return err

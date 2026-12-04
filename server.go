@@ -66,6 +66,7 @@ var errorCodes = []struct {
 	{"protocol", ErrProtocol, http.StatusBadRequest},
 	{"stale", ErrStale, http.StatusPreconditionFailed},
 	{"download", ErrDownload, http.StatusBadGateway},
+	{"limits_unavailable", ErrLimitsUnavailable, http.StatusConflict},
 }
 
 const maxBody = 8 << 20

@@ -505,6 +505,9 @@
     },
     "LimitWindow": {
       "properties": {
+        "below": {
+          "type": "number"
+        },
         "key": {
           "type": "string"
         },
@@ -1527,6 +1530,9 @@
     },
     "harness_env": {
       "$ref": "#/$defs/envRequest"
+    },
+    "harness_limits": {
+      "$ref": "#/$defs/Limits"
     },
     "harness_updates": {
       "$ref": "#/$defs/updatesRequest"

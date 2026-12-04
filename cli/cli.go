@@ -78,6 +78,7 @@ type Visor interface {
 	OwnHarnessFile(ctx context.Context, name, key string, start agentvisor.OwnStart) (agentvisor.HomeFile, error)
 	LogoutHarness(ctx context.Context, name string) error
 	HarnessModels(ctx context.Context, name string) ([]agentvisor.Model, error)
+	HarnessLimits(ctx context.Context, name string) (agentvisor.Limits, error)
 	Close(ctx context.Context) error
 }
 

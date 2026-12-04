@@ -1,0 +1,3 @@
+PLAN  WINDOW     SCOPE  USED  RESETS
+max   five_hour  -      42%   2026-12-04T15:00:00Z
+max   weekly     opus   <75%  -

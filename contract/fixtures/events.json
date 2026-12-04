@@ -71,5 +71,21 @@
     "data": {
       "build": "v1.2.4"
     }
+  },
+  {
+    "seq": 46,
+    "session": "ses_1",
+    "at": "2026-10-30T12:00:00Z",
+    "type": "limits",
+    "limits": {
+      "plan": "max",
+      "windows": [
+        {
+          "key": "five_hour",
+          "used_percent": 0,
+          "below": 90
+        }
+      ]
+    }
   }
 ]

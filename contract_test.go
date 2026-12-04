@@ -89,6 +89,7 @@ func contractFixtures() []fixture {
 			{Seq: 43, Session: "ses_1", At: at, Type: EventRequestClosed, RequestID: "perm_1"},
 			{Seq: 44, Session: "ses_1", At: at, Type: EventResult, Turn: 1, Result: &Result{Subtype: "success", Text: "Done.", Usage: Usage{Input: 1200, Output: 300, Model: "sonnet"}}},
 			{Seq: 45, At: at, Type: EventRestarting, Data: json.RawMessage(`{"build":"v1.2.4"}`)},
+			{Seq: 46, Session: "ses_1", At: at, Type: EventLimits, Limits: &Limits{Plan: "max", Windows: []LimitWindow{{Key: "five_hour", Below: 90}}}},
 		}},
 		{"hook_call", HookCall{
 			Harness: "claude", Session: "ses_1", At: at,
@@ -125,6 +126,10 @@ func contractFixtures() []fixture {
 			Updates: UpdatesKeep, KeptAt: &at, Pending: true,
 			History: []HarnessUpdate{{At: at, From: "2.1.2", To: "2.1.3", OK: true}, {At: at, From: "2.1.3", To: "2.1.4", Error: "the version check failed"}},
 		}},
+		{"harness_limits", Limits{Plan: "max", Windows: []LimitWindow{
+			{Key: "five_hour", Minutes: 300, UsedPercent: 42, ResetsAt: at},
+			{Key: "weekly", Scope: "opus", Minutes: 10080, Below: 75},
+		}}},
 		{"harness_updates", updatesRequest{Mode: UpdatesKeep, Version: "2.1.3"}},
 		{"login_spec", LoginSpec{Provider: "anthropic"}},
 		{"login_code", codeRequest{Code: "ABCD-1234"}},

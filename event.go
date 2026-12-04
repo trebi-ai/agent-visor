@@ -12,6 +12,7 @@ import (
 
 	agentwire "github.com/trebi-ai/agent-wire"
 
+	"github.com/trebi-ai/agent-visor/harness"
 	"github.com/trebi-ai/agent-visor/holder"
 	"github.com/trebi-ai/agent-visor/internal/store"
 )
@@ -169,10 +170,8 @@ func wireEvent(e agentwire.Event) Event {
 		out.Usage = &v
 	}
 	if l := e.Limits; l != nil {
-		out.Limits = &Limits{Plan: l.Plan, Rejected: l.Rejected}
-		for _, w := range l.Windows {
-			out.Limits.Windows = append(out.Limits.Windows, LimitWindow{Key: w.Key, Scope: w.Scope, Minutes: w.Minutes, UsedPercent: w.UsedPercent, ResetsAt: w.ResetsAt})
-		}
+		x := harness.LimitsOf(*l)
+		out.Limits = &x
 	}
 	return out
 }
@@ -212,7 +211,7 @@ func (e Event) Wire() (agentwire.Event, bool) {
 	if l := e.Limits; l != nil {
 		out.Limits = &agentwire.Limits{Plan: l.Plan, Rejected: l.Rejected}
 		for _, w := range l.Windows {
-			out.Limits.Windows = append(out.Limits.Windows, agentwire.LimitWindow{Key: w.Key, Scope: w.Scope, Minutes: w.Minutes, UsedPercent: w.UsedPercent, ResetsAt: w.ResetsAt})
+			out.Limits.Windows = append(out.Limits.Windows, agentwire.LimitWindow{Key: w.Key, Scope: w.Scope, Minutes: w.Minutes, UsedPercent: w.UsedPercent, ResetsAt: w.ResetsAt, Below: w.Below})
 		}
 	}
 	return out, true
