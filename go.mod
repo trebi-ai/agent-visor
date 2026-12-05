@@ -2,6 +2,8 @@ module github.com/trebi-ai/agent-visor
 
 go 1.26.0
 
+toolchain go1.26.5
+
 require (
 	github.com/coder/websocket v1.8.14
 	github.com/creack/pty v1.1.24
