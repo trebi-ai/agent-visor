@@ -53,7 +53,7 @@ func TestContract(t *testing.T) {
 
 func contractFixtures() []fixture {
 	at := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
-	code := 0
+	code, background := 0, 1
 	req := Request{ID: "perm_1", Tool: "Bash", Kind: "permission", Question: "Run it?", Input: `{"command":"ls"}`}
 	return []fixture{
 		{"hello", Hello{Client: "example", Build: "v1.2.3", Protocol: Protocol, Binary: "/usr/local/bin/example"}},
@@ -90,6 +90,7 @@ func contractFixtures() []fixture {
 			{Seq: 44, Session: "ses_1", At: at, Type: EventResult, Turn: 1, Result: &Result{Subtype: "success", Text: "Done.", Usage: Usage{Input: 1200, Output: 300, Model: "sonnet"}}},
 			{Seq: 45, At: at, Type: EventRestarting, Data: json.RawMessage(`{"build":"v1.2.4"}`)},
 			{Seq: 46, Session: "ses_1", At: at, Type: EventLimits, Limits: &Limits{Plan: "max", Windows: []LimitWindow{{Key: "five_hour", Below: 90}}}},
+			{Seq: 47, Session: "ses_1", At: at, Type: EventStatus, Background: &background},
 		}},
 		{"hook_call", HookCall{
 			Harness: "claude", Session: "ses_1", At: at,

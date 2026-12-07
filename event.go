@@ -39,9 +39,12 @@ type Event struct {
 	Kind  string `json:"kind,omitempty"`
 	Delta bool   `json:"delta,omitempty"`
 	// Status is the activity hint of a status event.
-	Status  string   `json:"status,omitempty"`
-	Tool    *Tool    `json:"tool,omitempty"`
-	Request *Request `json:"request,omitempty"`
+	Status string `json:"status,omitempty"`
+	// Background is the number of open background tasks of a status event.
+	// It is set only when the count changes.
+	Background *int     `json:"background,omitempty"`
+	Tool       *Tool    `json:"tool,omitempty"`
+	Request    *Request `json:"request,omitempty"`
 	// RequestID names the request of a request.closed event.
 	RequestID string  `json:"request_id,omitempty"`
 	Result    *Result `json:"result,omitempty"`
@@ -148,7 +151,7 @@ var errOverflow = errors.New("event subscription overflow")
 func wireEvent(e agentwire.Event) Event {
 	out := Event{
 		At: e.At, Turn: e.Turn, VendorID: e.SessionID, Text: e.Text, Delta: e.Delta, Status: string(e.Status),
-		Error: e.Error, Code: e.Code, EndReason: e.EndReason, ExitCode: e.ExitCode,
+		Background: e.Background, Error: e.Error, Code: e.Code, EndReason: e.EndReason, ExitCode: e.ExitCode,
 	}
 	switch e.Type {
 	case agentwire.EventPermission:
@@ -185,7 +188,7 @@ func usageOf(u agentwire.Usage) Usage {
 func (e Event) Wire() (agentwire.Event, bool) {
 	out := agentwire.Event{
 		At: e.At, Turn: e.Turn, SessionID: e.VendorID, Text: e.Text, Delta: e.Delta, Status: agentwire.SessionStatus(e.Status),
-		Error: e.Error, Code: e.Code, EndReason: e.EndReason, ExitCode: e.ExitCode,
+		Background: e.Background, Error: e.Error, Code: e.Code, EndReason: e.EndReason, ExitCode: e.ExitCode,
 	}
 	switch e.Type {
 	case EventRequest:

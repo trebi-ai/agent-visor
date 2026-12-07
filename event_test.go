@@ -31,3 +31,26 @@ func TestLimitWindowBelowRoundTrip(t *testing.T) {
 		t.Fatalf("round trip: %+v", out.Limits)
 	}
 }
+
+func TestBackgroundRoundTrip(t *testing.T) {
+	t.Parallel()
+	for _, n := range []int{0, 2} {
+		in := agentwire.Event{Type: agentwire.EventStatus, Background: &n}
+		data, err := json.Marshal(wireEvent(in))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var back Event
+		if err := json.Unmarshal(data, &back); err != nil {
+			t.Fatal(err)
+		}
+		out, ok := back.Wire()
+		if !ok || out.Background == nil || *out.Background != n {
+			t.Fatalf("round trip of %d: %s %+v", n, data, out.Background)
+		}
+	}
+	out, _ := wireEvent(agentwire.Event{Type: agentwire.EventStatus}).Wire()
+	if out.Background != nil {
+		t.Fatalf("no count became %d", *out.Background)
+	}
+}

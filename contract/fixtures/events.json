@@ -87,5 +87,12 @@
         }
       ]
     }
+  },
+  {
+    "seq": 47,
+    "session": "ses_1",
+    "at": "2026-10-30T12:00:00Z",
+    "type": "status",
+    "background": 1
   }
 ]

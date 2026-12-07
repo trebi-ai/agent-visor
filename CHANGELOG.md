@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.11.0 (2026-12-07)
+
+- Added: `Event.Background` carries the count of open background tasks of a session from agent-wire (`background` in the event schema). `Event.Wire` gives it back, so a product tracker gets the count. Requires agent-wire v0.19.0.
+
 ## v0.10.0 (2026-12-04)
 
 - Added: `Visor.HarnessLimits` and `Client.HarnessLimits` read the plan limits of a harness. The route is `GET /v1/harnesses/{name}/limits`. The CLI command is `harness limits <name>`.
