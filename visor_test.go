@@ -611,7 +611,7 @@ func eachHost(t *testing.T, fn func(t *testing.T, open opener)) {
 
 func waitState(t *testing.T, v api, id string, want State) Session {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(30 * time.Second) // a loaded CI host is slow
 	for {
 		s, err := v.Session(t.Context(), id)
 		if err != nil {

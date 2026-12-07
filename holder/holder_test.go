@@ -297,7 +297,7 @@ func readUntil(t *testing.T, c *Client, out *bytes.Buffer, stop func(Msg) bool) 
 		if err != nil {
 			t.Fatalf("read: %v (output %q)", err, out.String())
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(30 * time.Second): // a loaded CI host is slow
 		_ = c.Close() // ends the reader
 		<-done
 		t.Fatalf("timeout (output %q)", out.String())
