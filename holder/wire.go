@@ -67,6 +67,9 @@ type wireServer struct {
 	calls  int
 	held   bool
 	turned bool
+	// background counts the open background tasks of the vendor. The close
+	// at idle stops them, so the session stays while it is above 0.
+	background int
 	// ending refuses new calls; idle means that the end is the close at
 	// idle.
 	ending   bool
@@ -202,6 +205,9 @@ func (s *wireServer) record(e agentwire.Event) bool {
 			s.status = agentwire.StatusRunning
 		}
 	}
+	if e.Background != nil {
+		s.noteBackgroundLocked(*e.Background)
+	}
 	s.seq++
 	we := WireEvent{Seq: s.seq, Event: e}
 	s.outbox = append(s.outbox, we)
@@ -211,11 +217,21 @@ func (s *wireServer) record(e agentwire.Event) bool {
 	return s.idleLocked()
 }
 
+// noteBackgroundLocked keeps the count of background tasks. When the last
+// one ends, the vendor can start a turn by itself to report the tasks, so
+// the close at idle waits for its result. The caller holds s.mu.
+func (s *wireServer) noteBackgroundLocked(n int) {
+	if n <= 0 && s.background > 0 {
+		s.turned = false
+	}
+	s.background = max(n, 0)
+}
+
 // idleLocked marks the end at idle: a turn ended, no send or held prompt
-// waits, and the vendor session id is known, so the next holder can resume.
-// The caller holds s.mu.
+// waits, no background task runs, and the vendor session id is known, so the
+// next holder can resume. The caller holds s.mu.
 func (s *wireServer) idleLocked() bool {
-	if !s.turned || s.ending || s.sending > 0 || s.held || s.status != agentwire.StatusIdle || s.vendor == "" {
+	if !s.turned || s.ending || s.sending > 0 || s.held || s.background > 0 || s.status != agentwire.StatusIdle || s.vendor == "" {
 		return false
 	}
 	s.ending, s.idle = true, true

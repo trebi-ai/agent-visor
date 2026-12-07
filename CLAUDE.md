@@ -90,7 +90,7 @@ HTTP over a Unix socket with mode 0600. The event stream and attach use WebSocke
 
 - The event sequence is global for one visor. A replay after a sequence number has no gaps and no duplicates. A test checks this for each backend.
 - A holder owns the PTY or the stdio pipes of the vendor process. The visor never owns them directly, so a session survives a visor upgrade. After boot, the visor finds the holders with `Backend.Recover`.
-- The wire holder exits when its session becomes idle. The next send starts a holder of the current build.
+- The wire holder exits when its session becomes idle. The next send starts a holder of the current build. The holder stays while the vendor has a background task (`Event.Background` above 0), because the exit stops the task. When the last task ends, the holder waits for one more result: the vendor can start a turn by itself to report the task.
 - Each goroutine has a stop condition (cancel, `WaitGroup`, or `errgroup`). The starter owns its lifetime. `Close` stops all of them.
 
 ## Env and secrets

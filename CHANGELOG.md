@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.11.1 (2026-12-07)
+
+- Fixed: the wire holder closed the vendor process at the first idle result, also when the vendor had a background task. The close stopped the task, for example a long Claude shell command that runs in the background. Now the holder stays while the count of background tasks is above 0. When the last task ends, the holder waits for the next result, because the vendor can start a turn by itself to report the task. A vendor that starts no such turn keeps its holder until the next send or the close of the session.
+
 ## v0.11.0 (2026-12-07)
 
 - Added: `Event.Background` carries the count of open background tasks of a session from agent-wire (`background` in the event schema). `Event.Wire` gives it back, so a product tracker gets the count. Requires agent-wire v0.19.0.

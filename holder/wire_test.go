@@ -310,6 +310,36 @@ func TestHolderUnknownOp(t *testing.T) {
 	}
 }
 
+// TestWireIdleWaitsForBackgroundTasks: the close at idle stops the background
+// tasks of the vendor, so the holder waits while one runs. When the last task
+// ends, it waits for the result of the turn that reports it.
+func TestWireIdleWaitsForBackgroundTasks(t *testing.T) {
+	t.Parallel()
+	one, zero := 1, 0
+	result := agentwire.Event{Type: agentwire.EventResult, Result: &agentwire.Result{Subtype: "success", SessionID: "v1"}}
+	steps := []struct {
+		name string
+		ev   agentwire.Event
+		idle bool
+	}{
+		{"task starts", agentwire.Event{Type: agentwire.EventStatus, Background: &one}, false},
+		{"turn ends", result, false},
+		{"task ends", agentwire.Event{Type: agentwire.EventStatus, Background: &zero}, false},
+		{"report turn", agentwire.Event{Type: agentwire.EventAssistant, Text: "the task ended"}, false},
+		{"report result", result, true},
+	}
+	s := &wireServer{vendor: "v1"}
+	for _, st := range steps {
+		if got := s.record(st.ev); got != st.idle {
+			t.Fatalf("%s: idle = %v, want %v", st.name, got, st.idle)
+		}
+	}
+	plain := &wireServer{vendor: "v1"}
+	if !plain.record(result) {
+		t.Fatal("a result with no background task did not end at idle")
+	}
+}
+
 func dialFrom(t *testing.T, path string, from Cursor) *Client {
 	t.Helper()
 	c, err := Dial(t.Context(), path, from)
