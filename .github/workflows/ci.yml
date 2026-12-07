@@ -56,7 +56,7 @@ jobs:
           go-version-file: go.mod
           cache: false
       # The runners of a host share HOME. A job HOME gives each job its own binary.
-      - uses: golangci/golangci-lint-action@v8
+      - uses: golangci/golangci-lint-action@v9
         env:
           HOME: ${{ runner.temp }}
         with:
