@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.12.0 (2026-12-11)
+
+- Fixed: `Harness.Latest` came from the release feed of the recipe, also when the installed copy came from npm. An npm copy then showed a newer version than npm had, and the check tried to update to it. Now the newest version follows the source of the installed copy. An npm copy reads npm. Other copies read the release feed. The visor keeps the answer for each source, so a move between npm and a native program never uses the old answer. A real visor copy and the install of a copy read the release feed.
+- Changed: `harness.Wire` has `LatestVersionFor(ctx, h, program)` in place of `LatestVersion(ctx, h)`. A fake of `Wire` in a test needs it. `*agentwire.Runtime` satisfies it.
+- Requires agent-wire v0.20.0. The socket contract does not change.
+
 ## v0.11.1 (2026-12-07)
 
 - Fixed: the wire holder closed the vendor process at the first idle result, also when the vendor had a background task. The close stopped the task, for example a long Claude shell command that runs in the background. Now the holder stays while the count of background tasks is above 0. When the last task ends, the holder waits for the next result, because the vendor can start a turn by itself to report the task. A vendor that starts no such turn keeps its holder until the next send or the close of the session.

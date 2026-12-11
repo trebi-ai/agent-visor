@@ -54,6 +54,11 @@ type fakeWire struct {
 	latest  string
 	system  string
 	lookups atomic.Int32
+	// npm is the version of an npm copy. LatestVersionFor gives it when the
+	// program is inside node_modules/fake-pkg/.
+	npm string
+	// programs are the programs of each lookup.
+	programs []string
 	// asset answers Asset. Nil means that the vendor has no download.
 	asset func(version string) (agentwire.Asset, error)
 	// limits answers Limits and gets the query. Nil means no limits.
@@ -105,10 +110,14 @@ func (w *fakeWire) Limits(_ context.Context, _ agentwire.Harness, q agentwire.Mo
 	return f(q)
 }
 
-func (w *fakeWire) LatestVersion(context.Context, agentwire.Harness) (string, error) {
+func (w *fakeWire) LatestVersionFor(_ context.Context, _ agentwire.Harness, program string) (string, error) {
 	w.lookups.Add(1)
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.programs = append(w.programs, program)
+	if real, err := filepath.EvalSymlinks(program); err == nil && w.npm != "" && strings.Contains(filepath.ToSlash(real), "/node_modules/fake-pkg/") {
+		return w.npm, nil
+	}
 	if w.latest == "" {
 		return "", errors.New("offline")
 	}

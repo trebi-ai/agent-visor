@@ -63,7 +63,7 @@ func (m *Manager) installCopy(ctx context.Context, name string, r agentwire.Inst
 		return Harness{}, fmt.Errorf("%w: a live session uses %s", ErrBusy, name)
 	}
 	if version == "" {
-		v, err := m.lookupLatest(ctx, name)
+		v, err := m.lookupLatest(ctx, name, "")
 		if err == nil {
 			version = v
 		} else if r.Method == agentwire.InstallBinary {

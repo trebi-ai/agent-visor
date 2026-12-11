@@ -153,7 +153,7 @@ func (m *Manager) checkOne(ctx context.Context, name string, system bool) error 
 	if err := m.noteVersion(ctx, name, h.Version, st.Seen); err != nil {
 		return err
 	}
-	latest, err := m.latestFor(ctx, name, h.Latest, st.CheckedAt)
+	latest, err := m.latestFor(ctx, name, m.latestProgram(ctx, name, h), h.Latest, st.CheckedAt)
 	if err != nil {
 		return err
 	}
@@ -167,11 +167,11 @@ func (m *Manager) checkOne(ctx context.Context, name string, system bool) error 
 
 // latestFor gives the newest release. It looks it up once each CheckEvery,
 // else it gives known.
-func (m *Manager) latestFor(ctx context.Context, name, known string, checked time.Time) (string, error) {
+func (m *Manager) latestFor(ctx context.Context, name, program, known string, checked time.Time) (string, error) {
 	if time.Since(checked) < m.o.CheckEvery {
 		return known, nil
 	}
-	if v, err := m.lookupLatest(ctx, name); err == nil {
+	if v, err := m.lookupLatest(ctx, name, program); err == nil {
 		known = v
 	}
 	_, err := m.changeState(ctx, name, func(s *state) { s.CheckedAt = time.Now().UTC() })
@@ -267,14 +267,14 @@ func (m *Manager) updateSystem(ctx context.Context, name string, r agentwire.Ins
 	}
 	ctx = context.WithoutCancel(ctx)
 	if _, err := m.run(ctx, argv, nil, installTimeout); err != nil {
-		u := Update{At: time.Now().UTC(), From: from, To: cmp.Or(version, m.cachedLatestOnly(name)), Error: err.Error()}
+		u := Update{At: time.Now().UTC(), From: from, To: cmp.Or(version, m.cachedLatestOnly(name, d.Path)), Error: err.Error()}
 		m.rollback(name, from)
 		return u, nil
 	}
 	to := cleanVersion(m.wire.Version(ctx, d.Path))
 	u := m.verify(ctx, name, from, to, authOK)
 	if !u.OK && !versionRE.MatchString(to) {
-		u.To = cmp.Or(version, m.cachedLatestOnly(name))
+		u.To = cmp.Or(version, m.cachedLatestOnly(name, d.Path))
 	}
 	switch {
 	case !u.OK:
@@ -473,10 +473,11 @@ func (m *Manager) freshAuth(ctx context.Context, name string) AuthState {
 }
 
 // cachedLatestOnly gives the known latest release with no lookup.
-func (m *Manager) cachedLatestOnly(name string) string {
+func (m *Manager) cachedLatestOnly(name, program string) string {
+	key := m.releaseKey(name, program)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.latest[name].version
+	return m.latest[key].version
 }
 
 func (m *Manager) cachedAuth(name string) AuthState {

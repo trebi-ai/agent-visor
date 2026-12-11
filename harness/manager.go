@@ -41,7 +41,9 @@ type Harness struct {
 	Base      string `json:"base,omitempty"`
 	Installed bool   `json:"installed"`
 	Version   string `json:"version,omitempty"`
-	// Latest is the newest vendor release, when known.
+	// Latest is the newest release from the source of the installed copy,
+	// when known. An npm copy reads npm. Other copies read the release feed
+	// of the recipe.
 	Latest string `json:"latest,omitempty"`
 	Path   string `json:"path,omitempty"`
 	Source Source `json:"source,omitempty"`
@@ -120,7 +122,7 @@ type Wire interface {
 	Version(ctx context.Context, bin string) string
 	Models(ctx context.Context, h agentwire.Harness, q agentwire.ModelQuery) ([]agentwire.ModelInfo, error)
 	Limits(ctx context.Context, h agentwire.Harness, q agentwire.ModelQuery) (agentwire.Limits, error)
-	LatestVersion(ctx context.Context, h agentwire.Harness) (string, error)
+	LatestVersionFor(ctx context.Context, h agentwire.Harness, program string) (string, error)
 	InvalidateModels(h agentwire.Harness)
 	Asset(ctx context.Context, h agentwire.Harness, version, goos, goarch string) (agentwire.Asset, error)
 }
@@ -222,7 +224,7 @@ type Manager struct {
 	closed bool
 	ops    map[string]string
 	auth   map[string]authEntry
-	latest map[string]latestEntry
+	latest map[latestKey]latestEntry
 	logins map[string]*login
 	ended  map[string]Login
 }
@@ -248,6 +250,13 @@ type authEntry struct {
 	at    time.Time
 	ttl   time.Duration
 	state AuthState
+}
+
+// latestKey names one release lookup: the harness and the source of the
+// copy. A new source starts with no version.
+type latestKey struct {
+	name   string
+	source agentwire.DownloadSource
 }
 
 type latestEntry struct {
@@ -354,7 +363,7 @@ func New(home string, st *store.Store, wire Wire, o Options) *Manager {
 	}
 	m := &Manager{
 		home: home, st: st, wire: wire, o: o, log: o.Logger.With("source", "harness"), names: names,
-		ops: map[string]string{}, auth: map[string]authEntry{}, latest: map[string]latestEntry{}, logins: map[string]*login{}, ended: map[string]Login{},
+		ops: map[string]string{}, auth: map[string]authEntry{}, latest: map[latestKey]latestEntry{}, logins: map[string]*login{}, ended: map[string]Login{},
 	}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	return m
@@ -395,7 +404,7 @@ func (m *Manager) Harness(ctx context.Context, name string) (Harness, error) {
 	}
 	out := Harness{
 		Name: name, Installable: base == name && hasRecipe && m.canInstall(r), Installs: m.installs(name),
-		AuthMode: st.mode(), Limits: st.Limits, EnvKeys: slices.Sorted(maps.Keys(env)), Latest: m.cachedLatest(base),
+		AuthMode: st.mode(), Limits: st.Limits, EnvKeys: slices.Sorted(maps.Keys(env)),
 		Updates: ust.updates(), Pending: ust.Pending, History: ust.History,
 	}
 	if base != name {
@@ -418,6 +427,7 @@ func (m *Manager) Harness(ctx context.Context, name string) (Harness, error) {
 		}
 		out.Supported, out.Detail = d.Supported, d.Detail
 	}
+	out.Latest = m.cachedLatest(base, m.latestProgram(ctx, name, out))
 	out.Auth = m.authState(ctx, name, out.AuthMode, env)
 	for _, mi := range agentwire.StaticModels(h) {
 		out.Models = append(out.Models, modelOf(h, mi))
@@ -798,12 +808,40 @@ func (m *Manager) tokenState(ctx context.Context, name string, h agentwire.Harne
 	return e.state
 }
 
-// cachedLatest gives the known latest release, and starts a lookup when it
-// is old.
-func (m *Manager) cachedLatest(name string) string {
+// releaseKey gives the cache key of the copy at program. It reads the file
+// system, so build it before you lock m.mu.
+func (m *Manager) releaseKey(name, program string) latestKey {
+	r, ok := m.o.Facts.Recipe(m.kind(name))
+	if !ok {
+		return latestKey{name: name}
+	}
+	return latestKey{name: name, source: r.ReleaseSource(program)}
+}
+
+// latestProgram gives the program whose source holds the newest version:
+// the copy that an update changes. A real visor copy gives "".
+func (m *Manager) latestProgram(ctx context.Context, name string, h Harness) string {
+	switch {
+	case h.Source == SourceSystem:
+		return h.Path
+	case h.Source == SourceVisor && m.isCopy(m.Base(name), h.Version):
+		d, err := m.detect(ctx, name)
+		if err != nil {
+			m.log.Debug("detect the system program", "harness", name, "err", err)
+			return ""
+		}
+		return d.Path
+	}
+	return ""
+}
+
+// cachedLatest gives the known latest release of the copy at program, and
+// starts a lookup when it is old.
+func (m *Manager) cachedLatest(name, program string) string {
+	key := m.releaseKey(name, program)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	e := m.latest[name]
+	e := m.latest[key]
 	ttl := latestTTL
 	if e.failed {
 		ttl = latestFailedTTL
@@ -812,11 +850,11 @@ func (m *Manager) cachedLatest(name string) string {
 		return e.version
 	}
 	e.running = true
-	m.latest[name] = e
+	m.latest[key] = e
 	m.wg.Go(func() {
 		ctx, cancel := context.WithTimeout(m.ctx, latestTimeout)
 		defer cancel()
-		v, err := m.lookupLatest(ctx, name)
+		v, err := m.lookup(ctx, key, program)
 		if err != nil {
 			m.log.Debug("look up the latest release", "harness", name, "err", err)
 		} else if v != e.version {
@@ -826,18 +864,24 @@ func (m *Manager) cachedLatest(name string) string {
 	return e.version
 }
 
-// lookupLatest asks the vendor registry and keeps the answer.
-func (m *Manager) lookupLatest(ctx context.Context, name string) (string, error) {
-	v, err := m.wire.LatestVersion(ctx, m.kind(name))
+// lookupLatest asks the registry of the copy at program and keeps the
+// answer. An empty program reads the release feed of the recipe.
+func (m *Manager) lookupLatest(ctx context.Context, name, program string) (string, error) {
+	return m.lookup(ctx, m.releaseKey(name, program), program)
+}
+
+// lookup is lookupLatest with the key of the copy.
+func (m *Manager) lookup(ctx context.Context, key latestKey, program string) (string, error) {
+	v, err := m.wire.LatestVersionFor(ctx, m.kind(key.name), program)
 	v = cleanVersion(v)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	e := m.latest[name]
+	e := m.latest[key]
 	e.at, e.running, e.failed = time.Now(), false, err != nil
 	if err == nil {
 		e.version = v
 	}
-	m.latest[name] = e
+	m.latest[key] = e
 	return v, err
 }
 

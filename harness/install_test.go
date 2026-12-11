@@ -87,7 +87,7 @@ func TestInstallBinaryRaw(t *testing.T) {
 	r.wire.latest = ""
 	r.wire.mu.Unlock()
 	r.m.mu.Lock()
-	delete(r.m.latest, "fakeh")
+	clear(r.m.latest)
 	r.m.mu.Unlock()
 	if _, err := r.m.Install(ctx, "fakeh", ""); !errors.Is(err, ErrDownload) {
 		t.Fatalf("install while the lookup fails: %v", err)
@@ -414,6 +414,36 @@ func TestNodeChecksum(t *testing.T) {
 }
 
 // fakeProgram is a program that prints its version.
+func TestLatestOfVisorCopyKeepsFeed(t *testing.T) {
+	t.Parallel()
+	r, srv := binaryRig(t, "bin/fakeh", agentwire.ArchiveRaw)
+	r.m.o.Enabled = func(name string) bool { return name == "fakeh" }
+	bin := filepath.Join(r.home, "sys", "fakeh")
+	npmSystem(t, r, bin, "1.5.0")
+	r.wire.mu.Lock()
+	r.wire.system = bin
+	r.wire.mu.Unlock()
+	r.setAsset(func(v string) (agentwire.Asset, error) {
+		b := []byte(fakeProgram(v))
+		srv.put("/raw/"+v, b)
+		return agentwire.Asset{URL: srv.srv.URL + "/raw/" + v, Digest: digestOf(b), Size: int64(len(b)), Archive: agentwire.ArchiveRaw, Program: "bin/fakeh"}, nil
+	})
+	h, err := r.m.Install(t.Context(), "fakeh", "")
+	if err != nil || h.Source != SourceVisor || h.Version != "2.0.0" || h.Latest != "2.0.0" {
+		t.Fatalf("install: %+v %v", h, err)
+	}
+	r.wire.mu.Lock()
+	defer r.wire.mu.Unlock()
+	if len(r.wire.programs) == 0 {
+		t.Fatal("no lookup")
+	}
+	for _, p := range r.wire.programs {
+		if p != "" {
+			t.Fatalf("lookup of program %q", p)
+		}
+	}
+}
+
 func fakeProgram(version string) string {
 	return "#!/bin/sh\necho \"" + version + " (Fake)\"\n"
 }
