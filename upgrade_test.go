@@ -55,7 +55,7 @@ func TestHelloSchedulesUpgrade(t *testing.T) {
 	if got := u.deadline(); !got.Equal(u.clock.Now().Add(defaultUpgradeWait)) {
 		t.Fatalf("deadline %v", got)
 	}
-	if _, err := u.v.Hello(t.Context(), Hello{Client: "p", Build: "v2.0.0", Protocol: "agent-visor/2", Binary: exe}); err != nil {
+	if _, err := u.v.Hello(t.Context(), Hello{Client: "p", Build: "v2.0.0", Protocol: "agent-visor/3", Binary: exe}); err != nil {
 		t.Fatal(err)
 	}
 	if got := u.deadline(); !got.Equal(u.clock.Now().Add(majorUpgradeWait)) {

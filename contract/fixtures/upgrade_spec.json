@@ -1,5 +1,5 @@
 {
   "binary": "/usr/local/bin/example",
   "build": "v1.2.4",
-  "protocol": "agent-visor/1"
+  "protocol": "agent-visor/2"
 }

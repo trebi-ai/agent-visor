@@ -59,7 +59,9 @@ type Harness struct {
 	Auth     AuthState `json:"auth"`
 	// EnvKeys lists the harness env keys. The values never leave the visor.
 	EnvKeys []string `json:"env_keys,omitempty"`
-	Limits  *Limits  `json:"limits,omitempty"`
+	// Account is the account of the harness login, or nil before the first
+	// read.
+	Account *Account `json:"account,omitempty"`
 	// Updates is the update mode. KeptAt is when keep mode started.
 	Updates UpdateMode `json:"updates"`
 	KeptAt  *time.Time `json:"kept_at,omitempty"`
@@ -84,9 +86,28 @@ type Model struct {
 	Efforts []string `json:"efforts,omitempty"`
 }
 
-// Limits is the plan limit state of the account behind a harness.
+// Account is the vendor account behind a harness login or a session token.
+type Account struct {
+	// ID is a hash of the vendor account id or of the login token. It never
+	// holds the email or the token. Empty when not known.
+	ID string `json:"id,omitempty"`
+	// Harness is the visor harness name, which can be a variant.
+	Harness string              `json:"harness"`
+	Login   agentwire.LoginKind `json:"login"`
+	Plan    string              `json:"plan,omitempty"`
+	// Limits is nil when the login gets no limit numbers.
+	Limits *Limits   `json:"limits,omitempty"`
+	ReadAt time.Time `json:"read_at,omitzero"`
+}
+
+// sameAs reports whether two accounts are equal in all fields but ReadAt.
+func (a Account) sameAs(b Account) bool {
+	a.ReadAt, b.ReadAt = time.Time{}, time.Time{}
+	return reflect.DeepEqual(a, b)
+}
+
+// Limits is the plan limit state of an account.
 type Limits struct {
-	Plan     string        `json:"plan,omitempty"`
 	Rejected bool          `json:"rejected,omitempty"`
 	Windows  []LimitWindow `json:"windows,omitempty"`
 }
@@ -121,7 +142,7 @@ type Wire interface {
 	Detect(ctx context.Context, h agentwire.Harness) (agentwire.Detection, error)
 	Version(ctx context.Context, bin string) string
 	Models(ctx context.Context, h agentwire.Harness, q agentwire.ModelQuery) ([]agentwire.ModelInfo, error)
-	Limits(ctx context.Context, h agentwire.Harness, q agentwire.ModelQuery) (agentwire.Limits, error)
+	Account(ctx context.Context, h agentwire.Harness, q agentwire.ModelQuery) (agentwire.Account, error)
 	LatestVersionFor(ctx context.Context, h agentwire.Harness, program string) (string, error)
 	InvalidateModels(h agentwire.Harness)
 	Asset(ctx context.Context, h agentwire.Harness, version, goos, goarch string) (agentwire.Asset, error)
@@ -232,7 +253,7 @@ type Manager struct {
 // state is the stored state of one harness.
 type state struct {
 	AuthMode AuthMode             `json:"auth_mode,omitempty"`
-	Limits   *Limits              `json:"limits,omitempty"`
+	Account  *Account             `json:"account,omitempty"`
 	Files    map[string]fileState `json:"files,omitempty"`
 	Updates  UpdateMode           `json:"updates,omitempty"`
 	KeptAt   time.Time            `json:"kept_at,omitzero"`
@@ -404,7 +425,7 @@ func (m *Manager) Harness(ctx context.Context, name string) (Harness, error) {
 	}
 	out := Harness{
 		Name: name, Installable: base == name && hasRecipe && m.canInstall(r), Installs: m.installs(name),
-		AuthMode: st.mode(), Limits: st.Limits, EnvKeys: slices.Sorted(maps.Keys(env)),
+		AuthMode: st.mode(), Account: st.Account, EnvKeys: slices.Sorted(maps.Keys(env)),
 		Updates: ust.updates(), Pending: ust.Pending, History: ust.History,
 	}
 	if base != name {
@@ -557,47 +578,73 @@ func (m *Manager) Models(ctx context.Context, name string) ([]Model, error) {
 	return out, nil
 }
 
-// Limits reads the plan limits of the account of a harness with a short-lived
-// child that has the home and the env of the harness. It keeps the result.
-func (m *Manager) Limits(ctx context.Context, name string) (Limits, error) {
+// Account reads the account of a harness with a short-lived child that has
+// the home and the env of the harness. It keeps the result.
+func (m *Manager) Account(ctx context.Context, name string) (Account, error) {
 	l, err := m.Launch(ctx, name)
 	if err != nil {
-		return Limits{}, err
+		return Account{}, err
 	}
 	if !m.known(name) {
-		return Limits{}, fmt.Errorf("harness %s: %w", name, ErrNotFound)
+		return Account{}, fmt.Errorf("harness %s: %w", name, ErrNotFound)
 	}
-	got, err := m.wire.Limits(ctx, m.kind(name), agentwire.ModelQuery{Binary: l.Binary, Home: l.Home, Env: l.Env})
+	got, err := m.wire.Account(ctx, m.kind(name), agentwire.ModelQuery{Binary: l.Binary, Home: l.Home, Env: l.Env})
 	if err != nil {
-		return Limits{}, fmt.Errorf("limits of %s: %w", name, err)
+		return Account{}, fmt.Errorf("account of %s: %w", name, err)
 	}
-	out := LimitsOf(got)
-	m.SetLimits(ctx, name, out)
+	out := AccountOf(name, got)
+	m.SetAccount(ctx, name, out)
 	return out, nil
+}
+
+// AccountOf converts an agent-wire account of the harness name.
+func AccountOf(name string, a agentwire.Account) Account {
+	out := Account{ID: a.ID, Harness: name, Login: a.Login, Plan: a.Plan, ReadAt: a.ReadAt}
+	if a.Limits != nil {
+		l := LimitsOf(*a.Limits)
+		out.Limits = &l
+	}
+	return out
 }
 
 // LimitsOf converts agent-wire plan limits.
 func LimitsOf(l agentwire.Limits) Limits {
-	out := Limits{Plan: l.Plan, Rejected: l.Rejected}
+	out := Limits{Rejected: l.Rejected}
 	for _, w := range l.Windows {
 		out.Windows = append(out.Windows, LimitWindow{Key: w.Key, Scope: w.Scope, Minutes: w.Minutes, UsedPercent: w.UsedPercent, ResetsAt: w.ResetsAt, Below: w.Below})
 	}
 	return out
 }
 
-// SetLimits keeps the last plan limits that a session of the harness saw.
-func (m *Manager) SetLimits(ctx context.Context, name string, l Limits) {
+// SavedAccount gives the stored account of a harness, with no read.
+func (m *Manager) SavedAccount(ctx context.Context, name string) (Account, bool) {
 	if !m.known(name) {
-		return
+		return Account{}, false
 	}
-	changed, err := m.changeState(ctx, name, func(s *state) { s.Limits = &l })
-	if err != nil {
-		m.log.Warn("keep the plan limits", "harness", name, "err", err)
-		return
+	st, err := m.state(ctx, name)
+	if err != nil || st.Account == nil {
+		return Account{}, false
 	}
-	if changed {
-		m.changed(name)
-	}
+	return *st.Account, true
+}
+
+// SetAccount keeps the account of a harness. It sends a change only when a
+// field other than ReadAt changes.
+func (m *Manager) SetAccount(ctx context.Context, name string, a Account) {
+	m.changeAccount(ctx, name, func(*Account) Account { return a })
+}
+
+// SetLimits keeps the last plan limits that a session on the harness login
+// saw. It keeps the ID, the login and the plan of the stored account.
+func (m *Manager) SetLimits(ctx context.Context, name string, l Limits) {
+	m.changeAccount(ctx, name, func(old *Account) Account {
+		a := Account{Harness: name, Login: agentwire.LoginUnknown}
+		if old != nil {
+			a = *old
+		}
+		a.Limits, a.ReadAt = &l, time.Now().UTC()
+		return a
+	})
 }
 
 // Base gives the name of the harness whose program and driver a name
@@ -748,6 +795,26 @@ func (m *Manager) changeState(ctx context.Context, name string, f func(*state)) 
 		return false, fmt.Errorf("encode harness %s: %w", name, err)
 	}
 	return true, m.st.Put(context.WithoutCancel(ctx), store.KindHarness, name, data)
+}
+
+// changeAccount stores the account that f gives for the stored one.
+func (m *Manager) changeAccount(ctx context.Context, name string, f func(old *Account) Account) {
+	if !m.known(name) {
+		return
+	}
+	same := false
+	_, err := m.changeState(ctx, name, func(s *state) {
+		a := f(s.Account)
+		same = s.Account != nil && s.Account.sameAs(a)
+		s.Account = &a
+	})
+	if err != nil {
+		m.log.Warn("keep the account", "harness", name, "err", err)
+		return
+	}
+	if !same {
+		m.changed(name)
+	}
 }
 
 // authState gives the login state, from a short cache. A token key in the

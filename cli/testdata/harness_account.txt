@@ -1,0 +1,6 @@
+ACCOUNT                      LOGIN         PLAN  READ
+claude-0123456789abcdef0123  subscription  max   2026-12-04T10:00:00Z
+
+WINDOW     SCOPE  USED  RESETS
+five_hour  -      42%   2026-12-04T15:00:00Z
+weekly     opus   <75%  -

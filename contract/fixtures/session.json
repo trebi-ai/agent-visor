@@ -29,6 +29,12 @@
   "env_keys": [
     "API_TOKEN"
   ],
+  "account": {
+    "id": "claude-0123456789abcdef0123",
+    "harness": "claude",
+    "login": "subscription",
+    "plan": "max"
+  },
   "seq": 41,
   "turns": 1,
   "created_at": "2026-10-30T12:00:00Z",

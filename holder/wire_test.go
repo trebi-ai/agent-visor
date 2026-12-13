@@ -275,28 +275,38 @@ func TestWireResumeSetsSessionID(t *testing.T) {
 	}
 }
 
-func TestHolderLimitsOp(t *testing.T) {
+func TestHolderAccountOp(t *testing.T) {
 	t.Parallel()
-	want := agentwire.Limits{Plan: "max", Windows: []agentwire.LimitWindow{{Key: "five_hour", Minutes: 300, Below: 90}}}
+	want := agentwire.Account{ID: "fake-1", Harness: agentwire.Fake, Login: agentwire.LoginSubscription, Plan: "max",
+		Limits: &agentwire.Limits{Windows: []agentwire.LimitWindow{{Key: "five_hour", Minutes: 300, Below: 90}}}}
 	for name, tc := range map[string]struct {
 		d    agentwire.Driver
 		code string
 		err  bool
 	}{
-		"limits":        {d: agentwire.FakeDriver{Limits: &want, Script: wireTurns}},
-		"unsupported":   {d: limitsDriver{err: agentwire.ErrUnsupported}, code: CodeUnsupported, err: true},
-		"no reader":     {d: limitsDriver{plain: true}, code: CodeUnsupported, err: true},
-		"unavailable":   {d: limitsDriver{err: agentwire.ErrLimitsUnavailable}, code: CodeLimitsUnavailable, err: true},
-		"other failure": {d: limitsDriver{err: errors.New("transport")}, err: true},
+		"account":       {d: agentwire.FakeDriver{Account: &want, Script: wireTurns}},
+		"unsupported":   {d: accountDriver{err: agentwire.ErrUnsupported}, code: CodeUnsupported, err: true},
+		"no reader":     {d: accountDriver{plain: true}, code: CodeUnsupported, err: true},
+		"other failure": {d: accountDriver{err: errors.New("transport")}, err: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			r := callOnce(t, tc.d, Call{Op: OpLimits})
+			r := callOnce(t, tc.d, Call{Op: OpAccount})
 			if r.Code != tc.code || (r.Error != "") != tc.err {
 				t.Fatalf("reply: %+v", r)
 			}
-			if tc.err == (r.Limits != nil) || (r.Limits != nil && !reflect.DeepEqual(*r.Limits, want)) {
-				t.Fatalf("limits: %+v", r.Limits)
+			if tc.err == (r.Account != nil) {
+				t.Fatalf("account: %+v", r.Account)
+			}
+			if r.Account != nil {
+				got := *r.Account
+				if got.ReadAt.IsZero() {
+					t.Fatalf("account with no read time: %+v", got)
+				}
+				got.ReadAt = time.Time{}
+				if !reflect.DeepEqual(got, want) {
+					t.Fatalf("account: %+v", got)
+				}
 			}
 		})
 	}
@@ -304,9 +314,11 @@ func TestHolderLimitsOp(t *testing.T) {
 
 func TestHolderUnknownOp(t *testing.T) {
 	t.Parallel()
-	r := callOnce(t, agentwire.FakeDriver{Script: wireTurns}, Call{Op: "bogus"})
-	if r.Code != "" || !strings.Contains(r.Error, "unknown op") {
-		t.Fatalf("reply: %+v", r)
+	for _, op := range []Op{"bogus", "limits"} {
+		r := callOnce(t, agentwire.FakeDriver{Script: wireTurns}, Call{Op: op})
+		if r.Code != "" || !strings.Contains(r.Error, "unknown op") {
+			t.Fatalf("%s: reply: %+v", op, r)
+		}
 	}
 }
 
@@ -372,15 +384,15 @@ func finishCall(s *wireServer) {
 	}
 }
 
-// limitsDriver gives a session whose ReadLimits returns err, or a session
-// with no ReadLimits when plain is set.
-type limitsDriver struct {
+// accountDriver gives a session whose ReadAccount returns err, or a session
+// with no ReadAccount when plain is set.
+type accountDriver struct {
 	agentwire.FakeDriver
 	err   error
 	plain bool
 }
 
-func (d limitsDriver) Start(ctx context.Context, req agentwire.StartRequest) (agentwire.Session, error) {
+func (d accountDriver) Start(ctx context.Context, req agentwire.StartRequest) (agentwire.Session, error) {
 	s, err := d.FakeDriver.Start(ctx, req)
 	switch {
 	case err != nil:
@@ -388,18 +400,18 @@ func (d limitsDriver) Start(ctx context.Context, req agentwire.StartRequest) (ag
 	case d.plain:
 		return struct{ agentwire.Session }{s}, nil
 	case d.err != nil:
-		return failingLimits{s, d.err}, nil
+		return failingAccount{s, d.err}, nil
 	}
 	return s, nil
 }
 
-type failingLimits struct {
+type failingAccount struct {
 	agentwire.Session
 	err error
 }
 
-func (s failingLimits) ReadLimits(context.Context) (agentwire.Limits, error) {
-	return agentwire.Limits{}, s.err
+func (s failingAccount) ReadAccount(context.Context) (agentwire.Account, error) {
+	return agentwire.Account{}, s.err
 }
 
 // callOnce runs a holder, sends one call, and ends the holder.

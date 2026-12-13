@@ -1,6 +1,6 @@
 # Socket contract
 
-This folder is the contract of the socket protocol `agent-visor/1`: HTTP over a Unix socket, with WebSocket for the event stream and attach.
+This folder is the contract of the socket protocol `agent-visor/2`: HTTP over a Unix socket, with WebSocket for the event stream and attach.
 
 - `routes.json` lists the routes.
 - `schema.json` is the JSON schema of each message. The Go types make it.
@@ -14,9 +14,11 @@ A client in another language vendors these files byte-identical. A break bumps t
 
 `POST /v1/upgrade` takes an upgrade spec (`fixtures/upgrade_spec.json`) and answers with `info`. `info.upgrade` gives the build of a pending upgrade. A hello with a `binary` of a newer build schedules the same upgrade. The visor waits until no session in a turn needs its process, no attach client is open, and no harness login, install, or update runs, for 24 hours at most, or 10 minutes when the protocol major changes. Then it writes the event `visor.restarting`, closes the socket, and runs the binary. A client connects again and reads the events after its last seq.
 
-`GET /v1/harnesses/{name}/limits` answers with the plan limits of the account of a harness (`fixtures/harness_limits.json`). A window with `below` above 0 is an upper bound: the use is below that percent, and `used_percent` is 0. The error `limits_unavailable` (HTTP 409) means that the harness reads limits, but this login gets no numbers. The error `unsupported` means that the harness reads no limits.
+`GET /v1/harnesses/{name}/account` answers with the account of the harness login (`fixtures/harness_account.json`): the `id`, the `login` type (`subscription`, `api_key`, `token`, or `unknown`), the `plan`, and the plan `limits`. The `id` is a hash of the vendor account id or of the login token. It never holds the email or the token. Two machines on one login give the same `id`. A login with no limit numbers gives an account with no `limits`. The error `unsupported` means that the harness reads no account. A window with `below` above 0 is an upper bound: the use is below that percent, and `used_percent` is 0.
 
-Errors have the body `{"error": {"code": "...", "message": "..."}}`. The codes are `not_found`, `invalid`, `state`, `busy`, `closed`, `unsupported`, `protocol`, `stale`, `download`, `limits_unavailable`, and `internal`.
+`GET /v1/sessions/{id}/account` answers with the account of a session (`fixtures/session_account.json`). A wire or pty session of a harness has an account. A session on the harness login has the `id`, the `login`, and the `plan` of the harness account. A session with a login token in its own env has the `id` of that token and the `login` `token` or `api_key`. Pushed limits of such a session stay on the session and do not change the harness account. A live session reads the account through its process. Else the visor gives the stored account. The `account` of `session` holds the same value. An observed session has no account, and the route answers `unsupported`.
+
+Errors have the body `{"error": {"code": "...", "message": "..."}}`. The codes are `not_found`, `invalid`, `state`, `busy`, `closed`, `unsupported`, `protocol`, `stale`, `download`, and `internal`.
 
 The event stream `GET /v1/events?after=<seq>` sends one JSON event in each text frame: first the events after `after` from the log, then the live events, with no gaps and no duplicates. Close code 4001 means that the visor stops; 4002 means that the stream failed. A client connects again with the last seq that it got.
 

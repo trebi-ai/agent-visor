@@ -77,8 +77,8 @@ type Reply struct {
 	Delivery agentwire.Delivery `json:"delivery,omitempty"`
 	Error    string             `json:"error,omitempty"`
 	Code     string             `json:"code,omitempty"`
-	// Limits is the result of OpLimits.
-	Limits *agentwire.Limits `json:"limits,omitempty"`
+	// Account is the result of OpAccount.
+	Account *agentwire.Account `json:"account,omitempty"`
 }
 
 // Size is a terminal size in cells.
@@ -132,20 +132,17 @@ const (
 	OpInterrupt Op = "interrupt"
 	OpAnswer    Op = "answer"
 	OpClose     Op = "close"
-	// OpLimits reads the plan limits through the session. A holder of an
-	// older build answers it as an unknown op.
-	OpLimits Op = "limits"
+	// OpAccount reads the account through the session. A holder of an older
+	// build answers it as an unknown op.
+	OpAccount Op = "account"
 )
 
 // CodeEnding is the reply code of a holder that ends at idle.
 const CodeEnding = "ending"
 
-// Reply codes of OpLimits. CodeUnsupported means that the session reads no
-// limits. CodeLimitsUnavailable means that the login gets no limit numbers.
-const (
-	CodeUnsupported       = "unsupported"
-	CodeLimitsUnavailable = "limits_unavailable"
-)
+// CodeUnsupported is the reply code of OpAccount when the session reads no
+// account.
+const CodeUnsupported = "unsupported"
 
 // Messages. Each is type (1 byte) | length (4 bytes, big endian) | payload.
 const (

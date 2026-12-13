@@ -111,7 +111,7 @@ func TestDialRefusesOtherProtocol(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"protocol":"agent-visor/2"}`)) // test reply
+		_, _ = w.Write([]byte(`{"protocol":"agent-visor/3"}`)) // test reply
 	})}
 	go srv.Serve(ln) //nolint:errcheck // Close ends it
 	defer srv.Close()

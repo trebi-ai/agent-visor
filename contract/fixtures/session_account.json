@@ -1,0 +1,16 @@
+{
+  "id": "claude-fedcba9876543210fedc",
+  "harness": "claude",
+  "login": "token",
+  "limits": {
+    "windows": [
+      {
+        "key": "five_hour",
+        "minutes": 300,
+        "used_percent": 12,
+        "resets_at": "2026-10-30T12:00:00Z"
+      }
+    ]
+  },
+  "read_at": "2026-10-30T12:00:00Z"
+}

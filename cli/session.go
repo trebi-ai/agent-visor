@@ -47,6 +47,7 @@ func (a *app) sessionCommand() *cli.Command {
 				},
 			},
 			{Name: "show", Usage: "Show one session", ArgsUsage: id, Action: a.sessionShow},
+			{Name: "account", Usage: "Read the account and the plan limits of a session", ArgsUsage: id, Action: a.sessionAccount},
 			{
 				Name: "logs", Usage: "Print the events of a session", ArgsUsage: id, Action: a.sessionLogs,
 				Flags: []cli.Flag{
@@ -163,6 +164,19 @@ func (a *app) sessionStart(ctx context.Context, cmd *cli.Command) error {
 			return p.JSON(s)
 		}
 		return p.Line("%s", s.ID)
+	})
+}
+
+func (a *app) sessionAccount(ctx context.Context, cmd *cli.Command) error {
+	if err := args(cmd, 1, "<session-id>"); err != nil {
+		return err
+	}
+	return a.with(ctx, cmd, func(v Visor) error {
+		acct, err := v.SessionAccount(ctx, cmd.Args().First())
+		if err != nil {
+			return err
+		}
+		return a.out(cmd).account(acct)
 	})
 }
 

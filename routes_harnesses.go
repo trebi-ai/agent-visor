@@ -18,7 +18,7 @@ func (s *Server) harnessRoutes() []route {
 		{"POST /v1/harnesses/{name}/login/token", s.harnessLoginToken},
 		{"POST /v1/harnesses/{name}/logout", s.logoutHarness},
 		{"GET /v1/harnesses/{name}/models", s.harnessModels},
-		{"GET /v1/harnesses/{name}/limits", s.harnessLimits},
+		{"GET /v1/harnesses/{name}/account", s.harnessAccount},
 		{"PUT /v1/harnesses/{name}/env", s.setHarnessEnv},
 		{"GET /v1/harnesses/{name}/files", s.harnessFiles},
 		{"GET /v1/harnesses/{name}/files/{key}", s.readHarnessFile},
@@ -170,8 +170,8 @@ func (s *Server) harnessModels(w http.ResponseWriter, r *http.Request) {
 	s.reply(w, http.StatusOK, out, err)
 }
 
-func (s *Server) harnessLimits(w http.ResponseWriter, r *http.Request) {
-	out, err := s.v.HarnessLimits(r.Context(), r.PathValue("name"))
+func (s *Server) harnessAccount(w http.ResponseWriter, r *http.Request) {
+	out, err := s.v.HarnessAccount(r.Context(), r.PathValue("name"))
 	s.reply(w, http.StatusOK, out, err)
 }
 

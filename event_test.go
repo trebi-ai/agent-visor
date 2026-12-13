@@ -10,7 +10,7 @@ import (
 
 func TestLimitWindowBelowRoundTrip(t *testing.T) {
 	t.Parallel()
-	in := agentwire.Event{Type: agentwire.EventLimits, Limits: &agentwire.Limits{Plan: "pro", Windows: []agentwire.LimitWindow{
+	in := agentwire.Event{Type: agentwire.EventLimits, Limits: &agentwire.Limits{Windows: []agentwire.LimitWindow{
 		{Key: "five_hour", Minutes: 300, Below: 90},
 		{Key: "weekly", Minutes: 10080, UsedPercent: 12.5},
 	}}}

@@ -136,10 +136,13 @@ type record struct {
 	done chan struct{}
 	// handover is the kind that the session moves to, or empty.
 	handover Kind
+	// own means that the session env has a login token, so the session has
+	// an account of its own. It is set before the record is shared.
+	own bool
 }
 
 // Protocol is the socket protocol version.
-const Protocol = "agent-visor/1"
+const Protocol = "agent-visor/2"
 
 const (
 	defaultKeepExited    = 7 * 24 * time.Hour
@@ -162,9 +165,6 @@ var (
 	// ErrDownload means that the download of a harness failed: the network,
 	// an HTTP status of 400 or more, a wrong size, or a wrong checksum.
 	ErrDownload = errors.New("agentvisor: download failed")
-	// ErrLimitsUnavailable means that the harness reads plan limits, but
-	// this login gets no numbers, for example a saved key.
-	ErrLimitsUnavailable = errors.New("visor: plan limits are not available for this login")
 )
 
 // New opens the visor in home, recovers the sessions of the last run, and
@@ -591,11 +591,13 @@ func (v *Visor) start(ctx context.Context, spec StartSpec) (Session, error) {
 		VendorID: spec.ResumeID, Labels: spec.Labels, Restart: spec.Restart, EnvKeys: envKeys(spec.Env),
 		CreatedAt: now, UpdatedAt: now,
 	}
+	var own bool
+	s.Account, own = v.startAccount(ctx, spec.Kind, spec.Harness, spec.Env)
 	spec.WorkingDir = dir
 	if err := newSpecFile(v.opts.Home, s.ID).write(spec); err != nil {
 		return Session{}, err
 	}
-	rec := &record{s: s}
+	rec := &record{s: s, own: own}
 	if err := v.add(ctx, rec); err != nil {
 		return Session{}, err
 	}
@@ -616,6 +618,7 @@ func (v *Visor) boot(ctx context.Context) error {
 	if err := v.load(ctx); err != nil {
 		return err
 	}
+	v.loadAccounts(ctx)
 	recovered := map[string]Handle{}
 	for _, b := range v.backends {
 		hs, err := b.Recover(ctx)
@@ -670,6 +673,29 @@ func (v *Visor) load(ctx context.Context) error {
 		v.sessions[s.ID] = &record{s: s}
 	}
 	return nil
+}
+
+// loadAccounts reads the start spec of each loaded session to find a token
+// account. It fills the account of a session that has none.
+func (v *Visor) loadAccounts(ctx context.Context) {
+	for id, rec := range v.sessions {
+		if rec.s.Harness == "" || (rec.s.Kind != KindWire && rec.s.Kind != KindPTY) {
+			continue
+		}
+		spec, err := newSpecFile(v.opts.Home, id).read()
+		if err != nil {
+			continue
+		}
+		var a *Account
+		a, rec.own = v.startAccount(ctx, rec.s.Kind, rec.s.Harness, spec.Env)
+		if rec.s.Account != nil || a == nil {
+			continue
+		}
+		rec.s.Account = a
+		if err := v.save(ctx, rec); err != nil {
+			v.log.Warn("save the session account", "session_id", id, "err", err)
+		}
+	}
 }
 
 // restart resumes a lost session with its restart prompt, in the background.
@@ -857,7 +883,19 @@ func (v *Visor) observe(rec *record, e Event) {
 	case EventExit:
 		v.update(ctx, rec, func(s *Session) { s.ExitCode, s.Error = e.ExitCode, cmp.Or(e.Error, s.Error) })
 	case EventLimits:
-		if e.Limits != nil {
+		switch {
+		case e.Limits == nil:
+		case rec.own:
+			l := *e.Limits
+			v.update(ctx, rec, func(s *Session) {
+				a := Account{Harness: s.Harness, Login: agentwire.LoginUnknown}
+				if s.Account != nil {
+					a = *s.Account
+				}
+				a.Limits, a.ReadAt = &l, time.Now().UTC()
+				s.Account = &a
+			})
+		default:
 			v.harnesses.SetLimits(ctx, rec.s.Harness, *e.Limits)
 		}
 	}

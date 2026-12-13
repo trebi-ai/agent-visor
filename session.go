@@ -31,6 +31,10 @@ type Session struct {
 	Restart RestartPolicy `json:"restart"`
 	// EnvKeys lists the session env keys. The values never leave the visor.
 	EnvKeys []string `json:"env_keys,omitempty"`
+	// Account is the account of the session. A session on the harness login
+	// has the ID of the harness account. A session with a login token in its
+	// env has the ID of that token, and its own limits. Nil when not known.
+	Account *Account `json:"account,omitempty"`
 	// Seq is the sequence number of the last event of the session.
 	Seq       uint64    `json:"seq"`
 	Turns     int       `json:"turns,omitempty"`
@@ -99,5 +103,14 @@ func (s Session) clone() Session {
 	s.Pending = slices.Clone(s.Pending)
 	s.EnvKeys = slices.Clone(s.EnvKeys)
 	s.Labels = maps.Clone(s.Labels)
+	if s.Account != nil {
+		a := *s.Account
+		if a.Limits != nil {
+			l := *a.Limits
+			l.Windows = slices.Clone(l.Windows)
+			a.Limits = &l
+		}
+		s.Account = &a
+	}
 	return s
 }

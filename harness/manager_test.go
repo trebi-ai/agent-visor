@@ -61,8 +61,8 @@ type fakeWire struct {
 	programs []string
 	// asset answers Asset. Nil means that the vendor has no download.
 	asset func(version string) (agentwire.Asset, error)
-	// limits answers Limits and gets the query. Nil means no limits.
-	limits func(q agentwire.ModelQuery) (agentwire.Limits, error)
+	// account answers Account and gets the query. Nil means no account.
+	account func(h agentwire.Harness, q agentwire.ModelQuery) (agentwire.Account, error)
 }
 
 type rig struct {
@@ -100,14 +100,14 @@ func (w *fakeWire) Models(context.Context, agentwire.Harness, agentwire.ModelQue
 	return []agentwire.ModelInfo{{ID: "big", Default: true}, {ID: "small"}}, nil
 }
 
-func (w *fakeWire) Limits(_ context.Context, _ agentwire.Harness, q agentwire.ModelQuery) (agentwire.Limits, error) {
+func (w *fakeWire) Account(_ context.Context, h agentwire.Harness, q agentwire.ModelQuery) (agentwire.Account, error) {
 	w.mu.Lock()
-	f := w.limits
+	f := w.account
 	w.mu.Unlock()
 	if f == nil {
-		return agentwire.Limits{}, agentwire.ErrUnsupported
+		return agentwire.Account{}, agentwire.ErrUnsupported
 	}
-	return f(q)
+	return f(h, q)
 }
 
 func (w *fakeWire) LatestVersionFor(_ context.Context, _ agentwire.Harness, program string) (string, error) {
@@ -286,15 +286,15 @@ func TestSystemInstallAndLatest(t *testing.T) {
 	}
 }
 
-func TestLimitsReadWithHomeAndEnv(t *testing.T) {
+func TestAccountReadWithHomeAndEnv(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	ctx := t.Context()
-	if _, err := r.m.Limits(ctx, "nope"); !errors.Is(err, ErrNotFound) {
+	if _, err := r.m.Account(ctx, "nope"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("an unknown harness: %v", err)
 	}
-	if _, err := r.m.Limits(ctx, "fakeh"); !errors.Is(err, agentwire.ErrUnsupported) {
-		t.Fatalf("a harness with no limits: %v", err)
+	if _, err := r.m.Account(ctx, "fakeh"); !errors.Is(err, agentwire.ErrUnsupported) {
+		t.Fatalf("a harness with no account: %v", err)
 	}
 	if _, err := r.m.Install(ctx, "fakeh", "1.0.0"); err != nil {
 		t.Fatal(err)
@@ -306,17 +306,23 @@ func TestLimitsReadWithHomeAndEnv(t *testing.T) {
 		t.Fatal(err)
 	}
 	reset := time.Date(2026, 12, 4, 15, 0, 0, 0, time.UTC)
+	readAt := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 	var got agentwire.ModelQuery
 	r.wire.mu.Lock()
-	r.wire.limits = func(q agentwire.ModelQuery) (agentwire.Limits, error) {
+	r.wire.account = func(h agentwire.Harness, q agentwire.ModelQuery) (agentwire.Account, error) {
 		got = q
-		return agentwire.Limits{Plan: "max", Windows: []agentwire.LimitWindow{
-			{Key: "five_hour", Minutes: 300, UsedPercent: 42, ResetsAt: reset},
-			{Key: "weekly", Below: 75},
-		}}, nil
+		if a, ok := agentwire.TokenAccount(h, q.Env); ok {
+			a.ReadAt = readAt
+			return a, nil
+		}
+		return agentwire.Account{ID: "fakeh-1", Harness: h, Login: agentwire.LoginSubscription, Plan: "max", ReadAt: readAt,
+			Limits: &agentwire.Limits{Windows: []agentwire.LimitWindow{
+				{Key: "five_hour", Minutes: 300, UsedPercent: 42, ResetsAt: reset},
+				{Key: "weekly", Below: 75},
+			}}}, nil
 	}
 	r.wire.mu.Unlock()
-	l, err := r.m.Limits(ctx, "fakeh")
+	a, err := r.m.Account(ctx, "fakeh")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -324,24 +330,28 @@ func TestLimitsReadWithHomeAndEnv(t *testing.T) {
 	if got.Home != home || got.Env["FAKEH_API_KEY"] != secret || got.Binary == "" {
 		t.Fatalf("query: %+v", got)
 	}
-	want := Limits{Plan: "max", Windows: []LimitWindow{
-		{Key: "five_hour", Minutes: 300, UsedPercent: 42, ResetsAt: reset},
-		{Key: "weekly", Below: 75},
-	}}
-	if !reflect.DeepEqual(l, want) {
-		t.Fatalf("limits: %+v", l)
+	want := Account{ID: "fakeh-1", Harness: "fakeh", Login: agentwire.LoginSubscription, Plan: "max", ReadAt: readAt,
+		Limits: &Limits{Windows: []LimitWindow{
+			{Key: "five_hour", Minutes: 300, UsedPercent: 42, ResetsAt: reset},
+			{Key: "weekly", Below: 75},
+		}}}
+	if !reflect.DeepEqual(a, want) {
+		t.Fatalf("account: %+v", a)
 	}
 	h, err := r.m.Harness(ctx, "fakeh")
-	if err != nil || !reflect.DeepEqual(h.Limits, &want) {
-		t.Fatalf("kept limits: %+v %v", h.Limits, err)
+	if err != nil || !reflect.DeepEqual(h.Account, &want) {
+		t.Fatalf("kept account: %+v %v", h.Account, err)
 	}
-	r.wire.mu.Lock()
-	r.wire.limits = func(agentwire.ModelQuery) (agentwire.Limits, error) {
-		return agentwire.Limits{}, agentwire.ErrLimitsUnavailable
+	if err := r.m.SetEnv(ctx, "claude", map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": secret}); err != nil {
+		t.Fatal(err)
 	}
-	r.wire.mu.Unlock()
-	if _, err := r.m.Limits(ctx, "fakeh"); !errors.Is(err, agentwire.ErrLimitsUnavailable) {
-		t.Fatalf("a login with no limits: %v", err)
+	a, err = r.m.Account(ctx, "claude")
+	token, _ := agentwire.TokenAccount("claude", map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": secret})
+	if err != nil || a.ID != token.ID || a.Login != agentwire.LoginToken || a.Harness != "claude" || a.Limits != nil {
+		t.Fatalf("token account: %+v %v", a, err)
+	}
+	if strings.Contains(r.logs.String(), secret) {
+		t.Fatalf("a log has the secret: %s", r.logs.String())
 	}
 }
 
@@ -562,26 +572,90 @@ func TestEnvStaysSecret(t *testing.T) {
 	}
 }
 
-func TestSetLimits(t *testing.T) {
-	t.Parallel()
-	r := newRig(t)
-	ctx := t.Context()
-	lim := Limits{Plan: "pro", Windows: []LimitWindow{{Key: "5h", UsedPercent: 40}}}
-	r.m.SetLimits(ctx, "fakeh", lim)
-	r.m.SetLimits(ctx, "fakeh", lim)
-	r.m.SetLimits(ctx, "nope", lim)
+// countChanges drains the change channel and counts the changes of name.
+func (r *rig) countChanges(name string) int {
 	n := 0
 	for len(r.changes) > 0 {
-		if <-r.changes == "fakeh" {
+		if <-r.changes == name {
 			n++
 		}
 	}
-	if n != 1 {
-		t.Fatalf("changes for the same limits: %d", n)
+	return n
+}
+
+func TestSetAccount(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	ctx := t.Context()
+	a := Account{ID: "fakeh-1", Harness: "fakeh", Login: agentwire.LoginSubscription, Plan: "pro",
+		Limits: &Limits{Windows: []LimitWindow{{Key: "5h", UsedPercent: 40}}}, ReadAt: time.Now().UTC()}
+	r.m.SetAccount(ctx, "fakeh", a)
+	r.m.SetAccount(ctx, "fakeh", a)
+	r.m.SetAccount(ctx, "nope", a)
+	if n := r.countChanges("fakeh"); n != 1 {
+		t.Fatalf("changes for the same account: %d", n)
+	}
+	later := a
+	later.ReadAt = a.ReadAt.Add(time.Minute)
+	r.m.SetAccount(ctx, "fakeh", later)
+	if n := r.countChanges("fakeh"); n != 0 {
+		t.Fatalf("changes for a new read time: %d", n)
 	}
 	h, err := r.m.Harness(ctx, "fakeh")
-	if err != nil || h.Limits == nil || h.Limits.Plan != "pro" {
-		t.Fatalf("limits: %+v %v", h.Limits, err)
+	if err != nil || h.Account == nil || h.Account.Plan != "pro" || !h.Account.ReadAt.Equal(later.ReadAt) {
+		t.Fatalf("account: %+v %v", h.Account, err)
+	}
+	if _, ok := r.m.SavedAccount(ctx, "nope"); ok {
+		t.Fatal("an unknown harness has a saved account")
+	}
+}
+
+func TestSetLimitsMergesIntoAccount(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	ctx := t.Context()
+	lim := Limits{Windows: []LimitWindow{{Key: "5h", UsedPercent: 40}}}
+	r.m.SetLimits(ctx, "claude", lim)
+	a, ok := r.m.SavedAccount(ctx, "claude")
+	if !ok || a.Login != agentwire.LoginUnknown || a.Harness != "claude" || a.ID != "" || !reflect.DeepEqual(a.Limits, &lim) || a.ReadAt.IsZero() {
+		t.Fatalf("account with no stored account: %+v %v", a, ok)
+	}
+	r.m.SetAccount(ctx, "fakeh", Account{ID: "fakeh-1", Harness: "fakeh", Login: agentwire.LoginSubscription, Plan: "pro"})
+	r.countChanges("fakeh")
+	r.m.SetLimits(ctx, "fakeh", lim)
+	r.m.SetLimits(ctx, "fakeh", lim)
+	if n := r.countChanges("fakeh"); n != 1 {
+		t.Fatalf("changes for the same limits: %d", n)
+	}
+	a, ok = r.m.SavedAccount(ctx, "fakeh")
+	if !ok || a.ID != "fakeh-1" || a.Login != agentwire.LoginSubscription || a.Plan != "pro" || !reflect.DeepEqual(a.Limits, &lim) {
+		t.Fatalf("merged account: %+v %v", a, ok)
+	}
+}
+
+func TestStateDropsLegacyLimits(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	ctx := t.Context()
+	old := `{"auth_mode":"separate","limits":{"plan":"max","windows":[{"key":"5h","used_percent":10}]}}`
+	if err := r.m.st.Put(ctx, store.KindHarness, "fakeh", []byte(old)); err != nil {
+		t.Fatal(err)
+	}
+	h, err := r.m.Harness(ctx, "fakeh")
+	if err != nil || h.Account != nil || h.AuthMode != AuthSeparate {
+		t.Fatalf("old document: %+v %v", h, err)
+	}
+	r.m.SetAccount(ctx, "fakeh", Account{ID: "fakeh-1", Harness: "fakeh", Login: agentwire.LoginSubscription})
+	data, err := r.m.st.Get(ctx, store.KindHarness, "fakeh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := doc["limits"]; ok || doc["account"] == nil {
+		t.Fatalf("stored document: %s", data)
 	}
 }
 

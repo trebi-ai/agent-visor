@@ -1,6 +1,7 @@
 package agentvisor
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -13,13 +14,13 @@ import (
 	"github.com/trebi-ai/agent-visor/harness"
 )
 
-// limitsLiveTimeout bounds a read through a live session. A longer read
+// accountLiveTimeout bounds a read through a live session. A longer read
 // falls back to a short-lived child.
-const limitsLiveTimeout = 20 * time.Second
+const accountLiveTimeout = 20 * time.Second
 
-// limitsReader is a handle that reads the plan limits through its session.
-type limitsReader interface {
-	Limits(ctx context.Context) (agentwire.Limits, error)
+// accountReader is a handle that reads the account through its session.
+type accountReader interface {
+	Account(ctx context.Context) (agentwire.Account, error)
 }
 
 // Harness is one vendor agent CLI on this machine.
@@ -74,7 +75,10 @@ type FileContent = harness.FileContent
 // OwnStart is the first content of an own copy.
 type OwnStart = harness.OwnStart
 
-// Limits is the plan limit state of the account behind a harness.
+// Account is the vendor account behind a harness login or a session token.
+type Account = harness.Account
+
+// Limits is the plan limit state of an account.
 type Limits = harness.Limits
 
 // LimitWindow is the use of one plan limit window.
@@ -252,38 +256,34 @@ func (v *Visor) HarnessModels(ctx context.Context, name string) ([]Model, error)
 	return out, mapHarnessErr(err)
 }
 
-// HarnessLimits reads the plan limits of a harness. A live session of the
-// harness that uses the same account reads them with no new process. Else a
-// short-lived child reads them. The visor keeps the result and sends a
-// harness.changed event when it changes.
-func (v *Visor) HarnessLimits(ctx context.Context, name string) (Limits, error) {
+// HarnessAccount reads the account of a harness. A live session on the
+// harness login reads it with no new process. Else a short-lived child reads
+// it. The visor keeps the result and sends a harness.changed event when it
+// changes. A login with no limit numbers gives nil Limits.
+func (v *Visor) HarnessAccount(ctx context.Context, name string) (Account, error) {
 	if v.isClosed() {
-		return Limits{}, ErrClosed
+		return Account{}, ErrClosed
 	}
-	if l, ok, err := v.sessionLimits(ctx, name); ok {
-		return l, err
+	if a, ok, err := v.sessionAccount(ctx, name); ok {
+		return a, err
 	}
-	out, err := v.harnesses.Limits(ctx, name)
+	out, err := v.harnesses.Account(ctx, name)
 	return out, mapHarnessErr(err)
 }
 
-// sessionLimits reads through a live session of the harness. ok is false
-// when no session can answer, and the caller falls back to a child.
-func (v *Visor) sessionLimits(ctx context.Context, name string) (Limits, bool, error) {
-	kind := agentwire.Harness(v.harnesses.Base(name))
-	token := agentwire.TokenEnvKeys(kind)
+// sessionAccount reads through a live session on the harness login, the
+// oldest first. ok is false when no session can answer, and the caller falls
+// back to a child.
+func (v *Visor) sessionAccount(ctx context.Context, name string) (Account, bool, error) {
 	type cand struct {
 		at time.Time
-		r  limitsReader
+		r  accountReader
 	}
 	var cands []cand
 	v.mu.Lock()
 	for _, rec := range v.sessions {
-		r, isReader := rec.h.(limitsReader)
-		if !isReader || rec.s.Harness != name || !rec.s.State.Live() {
-			continue
-		}
-		if slices.ContainsFunc(rec.s.EnvKeys, func(k string) bool { return slices.Contains(token, k) }) {
+		r, isReader := rec.h.(accountReader)
+		if !isReader || rec.own || rec.s.Harness != name || !rec.s.State.Live() {
 			continue
 		}
 		cands = append(cands, cand{rec.s.CreatedAt, r})
@@ -291,22 +291,118 @@ func (v *Visor) sessionLimits(ctx context.Context, name string) (Limits, bool, e
 	v.mu.Unlock()
 	slices.SortFunc(cands, func(a, b cand) int { return a.at.Compare(b.at) })
 	for _, c := range cands {
-		rctx, cancel := context.WithTimeout(ctx, limitsLiveTimeout)
-		l, rerr := c.r.Limits(rctx)
+		rctx, cancel := context.WithTimeout(ctx, accountLiveTimeout)
+		got, rerr := c.r.Account(rctx)
 		cancel()
 		switch {
 		case rerr == nil:
-			out := harness.LimitsOf(l)
-			v.harnesses.SetLimits(ctx, name, out)
+			out := harness.AccountOf(name, got)
+			v.harnesses.SetAccount(ctx, name, out)
 			return out, true, nil
-		case errors.Is(rerr, agentwire.ErrLimitsUnavailable):
-			return Limits{}, true, mapHarnessErr(fmt.Errorf("limits of %s: %w", name, rerr))
 		case ctx.Err() != nil:
-			return Limits{}, true, ctx.Err()
+			return Account{}, true, ctx.Err()
 		}
-		v.log.Debug("read the limits through a session", "harness", name, "err", rerr)
+		v.log.Debug("read the account through a session", "harness", name, "err", rerr)
 	}
-	return Limits{}, false, nil
+	return Account{}, false, nil
+}
+
+// SessionAccount reads the account of a session. A live session reads it
+// through its process. Else, or when the read fails, it gives the stored
+// account. A read on the harness login also updates the harness account.
+func (v *Visor) SessionAccount(ctx context.Context, id string) (Account, error) {
+	if v.isClosed() {
+		return Account{}, ErrClosed
+	}
+	v.mu.Lock()
+	rec, ok := v.sessions[id]
+	if !ok {
+		v.mu.Unlock()
+		return Account{}, fmt.Errorf("%w: session %s", ErrNotFound, id)
+	}
+	r, isReader := rec.h.(accountReader)
+	live, own, name := rec.s.State.Live(), rec.own, rec.s.Harness
+	stored := rec.s.clone().Account
+	v.mu.Unlock()
+	if isReader && live {
+		rctx, cancel := context.WithTimeout(ctx, accountLiveTimeout)
+		got, err := r.Account(rctx)
+		cancel()
+		if err == nil {
+			a := harness.AccountOf(name, got)
+			if stored != nil {
+				a.ID = cmp.Or(a.ID, stored.ID)
+				if a.Login == "" || a.Login == agentwire.LoginUnknown {
+					a.Login = stored.Login
+				}
+			}
+			v.update(ctx, rec, func(s *Session) { s.Account = &a })
+			if !own {
+				v.harnesses.SetAccount(ctx, name, a)
+			}
+			return a, nil
+		}
+		if ctx.Err() != nil {
+			return Account{}, ctx.Err()
+		}
+		v.log.Debug("read the account of a session", "session_id", id, "err", err)
+	}
+	if stored == nil {
+		return Account{}, fmt.Errorf("%w: session %s has no account", ErrUnsupported, id)
+	}
+	return *stored, nil
+}
+
+// ownAccount gives the account of a login token in a session env.
+func (v *Visor) ownAccount(name string, env map[string]string) (Account, bool) {
+	a, ok := agentwire.TokenAccount(agentwire.Harness(v.harnesses.Base(name)), env)
+	if !ok {
+		return Account{}, false
+	}
+	return Account{ID: a.ID, Harness: name, Login: a.Login}, true
+}
+
+// startAccount gives the account of a new session: the account of a token in
+// its env, else the ID, login, and plan of the stored harness account. own
+// is true for a token account. Only wire and pty sessions of a harness get
+// an account.
+func (v *Visor) startAccount(ctx context.Context, kind Kind, name string, env map[string]string) (acct *Account, own bool) {
+	if name == "" || (kind != KindWire && kind != KindPTY) {
+		return nil, false
+	}
+	if a, ok := v.ownAccount(name, env); ok {
+		return &a, true
+	}
+	if a, ok := v.harnesses.SavedAccount(ctx, name); ok {
+		return &Account{ID: a.ID, Harness: name, Login: a.Login, Plan: a.Plan}, false
+	}
+	return nil, false
+}
+
+// syncSessionAccounts gives the ID, login, and plan of the harness account to
+// the live sessions on the harness login.
+func (v *Visor) syncSessionAccounts(name string, a Account) {
+	var recs []*record
+	v.mu.Lock()
+	for _, rec := range v.sessions {
+		if rec.own || rec.s.Harness != name || !rec.s.State.Live() || (rec.s.Kind != KindWire && rec.s.Kind != KindPTY) {
+			continue
+		}
+		if c := rec.s.Account; c == nil || c.ID != a.ID || c.Login != a.Login || c.Plan != a.Plan {
+			recs = append(recs, rec)
+		}
+	}
+	v.mu.Unlock()
+	for _, rec := range recs {
+		v.update(v.ctx, rec, func(s *Session) {
+			out := Account{Harness: name}
+			if s.Account != nil {
+				out = *s.Account
+			}
+			out.ID, out.Login, out.Plan = a.ID, a.Login, a.Plan
+			s.Account = &out
+		})
+	}
 }
 
 // SetHarnessEnv replaces the env of a harness. Each session of the harness
@@ -428,6 +524,9 @@ func (v *Visor) harnessInUse(name string) bool {
 }
 
 func (v *Visor) onHarness(name string) {
+	if a, ok := v.harnesses.SavedAccount(v.ctx, name); ok {
+		v.syncSessionAccounts(name, a)
+	}
 	if _, err := v.events.append(v.ctx, Event{Type: EventHarnessChanged, Harness: name}); err != nil {
 		v.log.Warn("append harness event", "harness", name, "err", err)
 	}
@@ -453,8 +552,6 @@ func mapHarnessErr(err error) error {
 		return fmt.Errorf("%w: %w", ErrDownload, err)
 	case errors.Is(err, harness.ErrUnsupported):
 		return fmt.Errorf("%w: %w", ErrUnsupported, err)
-	case errors.Is(err, agentwire.ErrLimitsUnavailable):
-		return fmt.Errorf("%w: %w", ErrLimitsUnavailable, err)
 	case errors.Is(err, agentwire.ErrUnsupported):
 		return fmt.Errorf("%w: %w", ErrUnsupported, err)
 	default:

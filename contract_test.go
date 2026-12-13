@@ -70,7 +70,8 @@ func contractFixtures() []fixture {
 			ID: "ses_1", Project: "prj_1", Workdir: "wd_1", Kind: KindWire, Role: RoleAgent, Harness: "claude", Model: "sonnet",
 			WorkingDir: "/src/app", State: StateWaiting, VendorID: "v-1", PID: 4243, Labels: map[string]string{"app.run": "r_1"},
 			Pending: []Request{req}, Restart: RestartPolicy{Mode: RestartResume, Prompt: "Continue."}, EnvKeys: []string{"API_TOKEN"},
-			Seq: 41, Turns: 1, CreatedAt: at, UpdatedAt: at,
+			Account: &Account{ID: "claude-0123456789abcdef0123", Harness: "claude", Login: agentwire.LoginSubscription, Plan: "max"},
+			Seq:     41, Turns: 1, CreatedAt: at, UpdatedAt: at,
 		}},
 		{"input", Input{Text: "Also run the linter."}},
 		{"send_reply", sendReply{Delivery: DeliverySteered}},
@@ -89,7 +90,7 @@ func contractFixtures() []fixture {
 			{Seq: 43, Session: "ses_1", At: at, Type: EventRequestClosed, RequestID: "perm_1"},
 			{Seq: 44, Session: "ses_1", At: at, Type: EventResult, Turn: 1, Result: &Result{Subtype: "success", Text: "Done.", Usage: Usage{Input: 1200, Output: 300, Model: "sonnet"}}},
 			{Seq: 45, At: at, Type: EventRestarting, Data: json.RawMessage(`{"build":"v1.2.4"}`)},
-			{Seq: 46, Session: "ses_1", At: at, Type: EventLimits, Limits: &Limits{Plan: "max", Windows: []LimitWindow{{Key: "five_hour", Below: 90}}}},
+			{Seq: 46, Session: "ses_1", At: at, Type: EventLimits, Limits: &Limits{Windows: []LimitWindow{{Key: "five_hour", Below: 90}}}},
 			{Seq: 47, Session: "ses_1", At: at, Type: EventStatus, Background: &background},
 		}},
 		{"hook_call", HookCall{
@@ -123,14 +124,22 @@ func contractFixtures() []fixture {
 		{"harness", Harness{
 			Name: "claude", Installed: true, Version: "2.1.3", Latest: "2.1.4", Path: "/home/u/.example/visor/bin/claude/2.1.3/bin/claude",
 			Source: SourceVisor, Installs: []string{"2.1.3"}, Installable: true, Supported: true, AuthMode: AuthSeparate, Auth: AuthOK,
-			EnvKeys: []string{"API_TOKEN"}, Models: []Model{{ID: "sonnet", Name: "Sonnet", Default: true, Efforts: []string{"low", "medium", "high"}}},
+			EnvKeys: []string{"API_TOKEN"}, Account: &Account{ID: "claude-0123456789abcdef0123", Harness: "claude", Login: agentwire.LoginSubscription, Plan: "max", ReadAt: at},
+			Models:  []Model{{ID: "sonnet", Name: "Sonnet", Default: true, Efforts: []string{"low", "medium", "high"}}},
 			Updates: UpdatesKeep, KeptAt: &at, Pending: true,
 			History: []HarnessUpdate{{At: at, From: "2.1.2", To: "2.1.3", OK: true}, {At: at, From: "2.1.3", To: "2.1.4", Error: "the version check failed"}},
 		}},
-		{"harness_limits", Limits{Plan: "max", Windows: []LimitWindow{
-			{Key: "five_hour", Minutes: 300, UsedPercent: 42, ResetsAt: at},
-			{Key: "weekly", Scope: "opus", Minutes: 10080, Below: 75},
-		}}},
+		{"harness_account", Account{
+			ID: "claude-0123456789abcdef0123", Harness: "claude", Login: agentwire.LoginSubscription, Plan: "max", ReadAt: at,
+			Limits: &Limits{Windows: []LimitWindow{
+				{Key: "five_hour", Minutes: 300, UsedPercent: 42, ResetsAt: at},
+				{Key: "weekly", Scope: "opus", Minutes: 10080, Below: 75},
+			}},
+		}},
+		{"session_account", Account{
+			ID: "claude-fedcba9876543210fedc", Harness: "claude", Login: agentwire.LoginToken, ReadAt: at,
+			Limits: &Limits{Windows: []LimitWindow{{Key: "five_hour", Minutes: 300, UsedPercent: 12, ResetsAt: at}}},
+		}},
 		{"harness_updates", updatesRequest{Mode: UpdatesKeep, Version: "2.1.3"}},
 		{"login_spec", LoginSpec{Provider: "anthropic"}},
 		{"login_code", codeRequest{Code: "ABCD-1234"}},

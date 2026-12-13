@@ -1,12 +1,15 @@
 package agentvisor
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -31,8 +34,8 @@ type captureHandle struct {
 	ch       chan Event
 	once     sync.Once
 	onAnswer func(*captureHandle)
-	// limits answers Limits. Nil gives ErrUnsupported.
-	limits func() (agentwire.Limits, error)
+	// account answers Account. Nil gives ErrUnsupported.
+	account func() (agentwire.Account, error)
 }
 
 func (b *captureBackend) Kind() Kind { return kindCapture }
@@ -71,11 +74,11 @@ func (h *captureHandle) Answer(context.Context, string, Answer) error {
 }
 func (h *captureHandle) Events() <-chan Event { return h.ch }
 
-func (h *captureHandle) Limits(context.Context) (agentwire.Limits, error) {
-	if h.limits == nil {
-		return agentwire.Limits{}, agentwire.ErrUnsupported
+func (h *captureHandle) Account(context.Context) (agentwire.Account, error) {
+	if h.account == nil {
+		return agentwire.Account{}, agentwire.ErrUnsupported
 	}
-	return h.limits()
+	return h.account()
 }
 
 func (h *captureHandle) Close(context.Context) error {
@@ -415,136 +418,353 @@ func TestClaimAfterHandleEnd(t *testing.T) {
 	}
 }
 
-func TestHarnessLimitsLiveSession(t *testing.T) {
+// accountHost is the account part of the API, on a Visor or a Client.
+type accountHost interface {
+	HarnessAccount(ctx context.Context, name string) (Account, error)
+	SessionAccount(ctx context.Context, id string) (Account, error)
+}
+
+func TestHarnessAccountLiveSession(t *testing.T) {
 	t.Parallel()
 	var child atomic.Int32
-	v, c := newLimitsVisor(t, limitsDriver{FakeDriver: agentwire.FakeDriver{Limits: &testLimits, Script: scriptTurns}, child: &child})
+	v, c := newAccountVisor(t, accountDriver{FakeDriver: agentwire.FakeDriver{Account: &testAccount, Script: scriptTurns}, child: &child}, Options{})
 	ctx := t.Context()
 	s, err := v.Start(ctx, StartSpec{Harness: "claude", WorkingDir: t.TempDir(), Prompt: "hi"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	waitState(t, v, s.ID, StateIdle)
-	for name, host := range map[string]interface {
-		HarnessLimits(context.Context, string) (Limits, error)
-	}{"visor": v, "client": c} {
-		l, err := host.HarnessLimits(ctx, "claude")
+	for name, host := range map[string]accountHost{"visor": v, "client": c} {
+		a, err := host.HarnessAccount(ctx, "claude")
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if l.Plan != "max" || len(l.Windows) != 2 || l.Windows[0].UsedPercent != 42 || l.Windows[1].Below != 75 {
-			t.Fatalf("%s: limits %+v", name, l)
+		if a.ID != testAccount.ID || a.Harness != "claude" || a.Plan != "max" || a.Limits == nil || len(a.Limits.Windows) != 2 ||
+			a.Limits.Windows[0].UsedPercent != 42 || a.Limits.Windows[1].Below != 75 || a.ReadAt.IsZero() {
+			t.Fatalf("%s: account %+v", name, a)
 		}
 	}
 	if n := child.Load(); n != 0 {
 		t.Fatalf("%d child reads, want none", n)
 	}
 	h, err := v.Harness(ctx, "claude")
-	if err != nil || h.Limits == nil || h.Limits.Windows[1].Below != 75 {
-		t.Fatalf("kept limits: %+v %v", h.Limits, err)
+	if err != nil || h.Account == nil || h.Account.ID != testAccount.ID || h.Account.Limits.Windows[1].Below != 75 {
+		t.Fatalf("kept account: %+v %v", h.Account, err)
+	}
+	got, err := v.Session(ctx, s.ID)
+	if err != nil || got.Account == nil || got.Account.ID != testAccount.ID || got.Account.Login != agentwire.LoginSubscription {
+		t.Fatalf("session account: %+v %v", got.Account, err)
 	}
 }
 
-func TestHarnessLimitsTokenSessionSkipped(t *testing.T) {
+func TestHarnessAccountTokenSessionSkipped(t *testing.T) {
 	t.Parallel()
 	var child atomic.Int32
-	live := func() (agentwire.Limits, error) { return agentwire.Limits{Plan: "session"}, nil }
-	v, _ := newLimitsVisor(t, limitsDriver{FakeDriver: agentwire.FakeDriver{Limits: &testLimits, Script: scriptTurns}, child: &child, live: live})
+	live := func() (agentwire.Account, error) {
+		return agentwire.Account{ID: "claude-session", Plan: "session"}, nil
+	}
+	v, _ := newAccountVisor(t, accountDriver{FakeDriver: agentwire.FakeDriver{Account: &testAccount, Script: scriptTurns}, child: &child, live: live}, Options{})
 	ctx := t.Context()
-	key := agentwire.TokenEnvKeys("claude")[0]
-	s, err := v.Start(ctx, StartSpec{Harness: "claude", WorkingDir: t.TempDir(), Prompt: "hi", Env: map[string]string{key: "tok"}})
+	env := map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": "tok"}
+	s, err := v.Start(ctx, StartSpec{Harness: "claude", WorkingDir: t.TempDir(), Prompt: "hi", Env: env})
 	if err != nil {
 		t.Fatal(err)
 	}
 	waitState(t, v, s.ID, StateIdle)
-	l, err := v.HarnessLimits(ctx, "claude")
-	if err != nil || l.Plan != "max" || child.Load() != 1 {
-		t.Fatalf("limits %+v, %d child reads, err %v", l, child.Load(), err)
+	a, err := v.HarnessAccount(ctx, "claude")
+	if err != nil || a.ID != testAccount.ID || child.Load() != 1 {
+		t.Fatalf("account %+v, %d child reads, err %v", a, child.Load(), err)
+	}
+	token, _ := agentwire.TokenAccount("claude", env)
+	got, err := v.Session(ctx, s.ID)
+	if err != nil || got.Account == nil || got.Account.ID != token.ID || got.Account.Login != agentwire.LoginToken || got.Account.Harness != "claude" {
+		t.Fatalf("token session account: %+v %v", got.Account, err)
 	}
 }
 
-func TestHarnessLimitsFallsBackToChild(t *testing.T) {
+func TestHarnessAccountFallsBackToChild(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	t.Run("no session", func(t *testing.T) {
 		t.Parallel()
 		var child atomic.Int32
-		v, _ := newLimitsVisor(t, limitsDriver{FakeDriver: agentwire.FakeDriver{Limits: &testLimits, Script: scriptTurns}, child: &child})
-		if l, err := v.HarnessLimits(ctx, "claude"); err != nil || l.Plan != "max" || child.Load() != 1 {
-			t.Fatalf("limits %+v, %d child reads, err %v", l, child.Load(), err)
+		v, _ := newAccountVisor(t, accountDriver{FakeDriver: agentwire.FakeDriver{Account: &testAccount, Script: scriptTurns}, child: &child}, Options{})
+		if a, err := v.HarnessAccount(ctx, "claude"); err != nil || a.ID != testAccount.ID || child.Load() != 1 {
+			t.Fatalf("account %+v, %d child reads, err %v", a, child.Load(), err)
 		}
 	})
-	t.Run("session with no limits", func(t *testing.T) {
+	t.Run("session with no account", func(t *testing.T) {
 		t.Parallel()
 		var child atomic.Int32
-		unsupported := func() (agentwire.Limits, error) { return agentwire.Limits{}, agentwire.ErrUnsupported }
-		v, _ := newLimitsVisor(t, limitsDriver{FakeDriver: agentwire.FakeDriver{Limits: &testLimits, Script: scriptTurns}, child: &child, live: unsupported})
+		unsupported := func() (agentwire.Account, error) { return agentwire.Account{}, agentwire.ErrUnsupported }
+		v, _ := newAccountVisor(t, accountDriver{FakeDriver: agentwire.FakeDriver{Account: &testAccount, Script: scriptTurns}, child: &child, live: unsupported}, Options{})
 		s, err := v.Start(ctx, StartSpec{Harness: "claude", WorkingDir: t.TempDir(), Prompt: "hi"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		waitState(t, v, s.ID, StateIdle)
-		if l, err := v.HarnessLimits(ctx, "claude"); err != nil || l.Plan != "max" || child.Load() != 1 {
-			t.Fatalf("limits %+v, %d child reads, err %v", l, child.Load(), err)
+		if a, err := v.HarnessAccount(ctx, "claude"); err != nil || a.ID != testAccount.ID || child.Load() != 1 {
+			t.Fatalf("account %+v, %d child reads, err %v", a, child.Load(), err)
 		}
 	})
 	t.Run("old holder", func(t *testing.T) {
 		t.Parallel()
 		var child atomic.Int32
 		b := &captureBackend{}
-		v, _ := newLimitsVisor(t, limitsDriver{FakeDriver: agentwire.FakeDriver{Limits: &testLimits, Script: scriptTurns}, child: &child}, b)
+		v, _ := newAccountVisor(t, accountDriver{FakeDriver: agentwire.FakeDriver{Account: &testAccount, Script: scriptTurns}, child: &child}, Options{Backends: []Backend{b}})
 		s, err := v.Start(ctx, StartSpec{Kind: kindCapture, Harness: "claude", WorkingDir: t.TempDir()})
 		if err != nil {
 			t.Fatal(err)
 		}
 		b.mu.Lock()
-		b.handles[0].limits = func() (agentwire.Limits, error) { return agentwire.Limits{}, errors.New(`holder: unknown op "limits"`) }
+		b.handles[0].account = func() (agentwire.Account, error) {
+			return agentwire.Account{}, errors.New(`holder: unknown op "account"`)
+		}
 		b.mu.Unlock()
-		if l, err := v.HarnessLimits(ctx, "claude"); err != nil || l.Plan != "max" || child.Load() != 1 {
-			t.Fatalf("session %s: limits %+v, %d child reads, err %v", s.ID, l, child.Load(), err)
+		if a, err := v.HarnessAccount(ctx, "claude"); err != nil || a.ID != testAccount.ID || child.Load() != 1 {
+			t.Fatalf("session %s: account %+v, %d child reads, err %v", s.ID, a, child.Load(), err)
 		}
 	})
 }
 
-func TestHarnessLimitsUnavailable(t *testing.T) {
+func TestHarnessAccountNoLimits(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	t.Run("session", func(t *testing.T) {
+	t.Run("no limit numbers", func(t *testing.T) {
 		t.Parallel()
 		var child atomic.Int32
-		none := func() (agentwire.Limits, error) { return agentwire.Limits{}, agentwire.ErrLimitsUnavailable }
-		v, c := newLimitsVisor(t, limitsDriver{FakeDriver: agentwire.FakeDriver{Script: scriptTurns}, child: &child, live: none})
-		s, err := v.Start(ctx, StartSpec{Harness: "claude", WorkingDir: t.TempDir(), Prompt: "hi"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		waitState(t, v, s.ID, StateIdle)
-		for name, host := range map[string]interface {
-			HarnessLimits(context.Context, string) (Limits, error)
-		}{"visor": v, "client": c} {
-			if _, err := host.HarnessLimits(ctx, "claude"); !errors.Is(err, ErrLimitsUnavailable) || errors.Is(err, ErrUnsupported) {
-				t.Fatalf("%s: %v", name, err)
+		key := agentwire.Account{ID: "claude-0000000000000000000k", Login: agentwire.LoginAPIKey}
+		v, c := newAccountVisor(t, accountDriver{FakeDriver: agentwire.FakeDriver{Account: &key}, child: &child}, Options{})
+		for name, host := range map[string]accountHost{"visor": v, "client": c} {
+			a, err := host.HarnessAccount(ctx, "claude")
+			if err != nil || a.ID != key.ID || a.Login != agentwire.LoginAPIKey || a.Limits != nil {
+				t.Fatalf("%s: account %+v %v", name, a, err)
 			}
-		}
-		if child.Load() != 0 {
-			t.Fatalf("%d child reads, want none", child.Load())
 		}
 	})
-	t.Run("child", func(t *testing.T) {
+	t.Run("no reader", func(t *testing.T) {
 		t.Parallel()
 		var child atomic.Int32
-		v, c := newLimitsVisor(t, limitsDriver{FakeDriver: agentwire.FakeDriver{}, child: &child})
-		for name, host := range map[string]interface {
-			HarnessLimits(context.Context, string) (Limits, error)
-		}{"visor": v, "client": c} {
-			if _, err := host.HarnessLimits(ctx, "claude"); !errors.Is(err, ErrUnsupported) {
+		v, c := newAccountVisor(t, accountDriver{FakeDriver: agentwire.FakeDriver{}, child: &child}, Options{})
+		for name, host := range map[string]accountHost{"visor": v, "client": c} {
+			if _, err := host.HarnessAccount(ctx, "claude"); !errors.Is(err, ErrUnsupported) {
 				t.Fatalf("%s: %v", name, err)
 			}
-			if _, err := host.HarnessLimits(ctx, "nope"); !errors.Is(err, ErrNotFound) {
+			if _, err := host.HarnessAccount(ctx, "nope"); !errors.Is(err, ErrNotFound) {
 				t.Fatalf("%s: unknown harness: %v", name, err)
 			}
 		}
 	})
+}
+
+func TestTokenSessionLimitsStayOnSession(t *testing.T) {
+	t.Parallel()
+	var child atomic.Int32
+	v, _ := newAccountVisor(t, accountDriver{FakeDriver: agentwire.FakeDriver{Account: &testAccount, Script: scriptTurns}, child: &child}, Options{})
+	ctx := t.Context()
+	if _, err := v.HarnessAccount(ctx, "claude"); err != nil {
+		t.Fatal(err)
+	}
+	before, err := v.Harness(ctx, "claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": "tok"}
+	s := startIdle(t, v, env)
+	push := Limits{Rejected: true, Windows: []LimitWindow{{Key: "five_hour", Minutes: 300, UsedPercent: 99}}}
+	if n := countEvents(pushLimits(t, v, s.ID, push), EventHarnessChanged); n != 0 {
+		t.Fatalf("%d harness.changed events for a token session", n)
+	}
+	after, err := v.Harness(ctx, "claude")
+	if err != nil || !reflect.DeepEqual(after.Account, before.Account) {
+		t.Fatalf("the harness account changed: %+v %v", after.Account, err)
+	}
+	got, err := v.Session(ctx, s.ID)
+	token, _ := agentwire.TokenAccount("claude", env)
+	if err != nil || got.Account == nil || got.Account.ID != token.ID || !reflect.DeepEqual(got.Account.Limits, &push) || got.Account.ReadAt.IsZero() {
+		t.Fatalf("session account: %+v %v", got.Account, err)
+	}
+}
+
+func TestSharedSessionLimitsUpdateHarness(t *testing.T) {
+	t.Parallel()
+	var child atomic.Int32
+	v, _ := newAccountVisor(t, accountDriver{FakeDriver: agentwire.FakeDriver{Account: &testAccount, Script: scriptTurns}, child: &child}, Options{})
+	ctx := t.Context()
+	if _, err := v.HarnessAccount(ctx, "claude"); err != nil {
+		t.Fatal(err)
+	}
+	s := startIdle(t, v, nil)
+	push := Limits{Windows: []LimitWindow{{Key: "five_hour", Minutes: 300, UsedPercent: 77}}}
+	if n := countEvents(pushLimits(t, v, s.ID, push), EventHarnessChanged); n != 1 {
+		t.Fatalf("%d harness.changed events, want 1", n)
+	}
+	h, err := v.Harness(ctx, "claude")
+	if err != nil || h.Account == nil || h.Account.ID != testAccount.ID || h.Account.Plan != "max" || !reflect.DeepEqual(h.Account.Limits, &push) {
+		t.Fatalf("harness account: %+v %v", h.Account, err)
+	}
+	got, err := v.Session(ctx, s.ID)
+	if err != nil || got.Account == nil || got.Account.ID != testAccount.ID || got.Account.Limits != nil {
+		t.Fatalf("session account: %+v %v", got.Account, err)
+	}
+}
+
+func TestSessionAccount(t *testing.T) {
+	t.Parallel()
+	var child atomic.Int32
+	v, c := newAccountVisor(t, accountDriver{FakeDriver: agentwire.FakeDriver{Account: &testAccount, Script: scriptTurns}, child: &child}, Options{})
+	ctx := t.Context()
+	s := startIdle(t, v, nil)
+	for name, host := range map[string]accountHost{"visor": v, "client": c} {
+		a, err := host.SessionAccount(ctx, s.ID)
+		if err != nil || a.ID != testAccount.ID || a.Harness != "claude" || a.Plan != "max" || a.Limits == nil {
+			t.Fatalf("%s: live account %+v %v", name, a, err)
+		}
+		if _, err := host.SessionAccount(ctx, "ses_nope"); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("%s: unknown session: %v", name, err)
+		}
+	}
+	if n := child.Load(); n != 0 {
+		t.Fatalf("%d child reads, want none", n)
+	}
+	got, err := v.Session(ctx, s.ID)
+	if err != nil || got.Account == nil || got.Account.ID != testAccount.ID || got.Account.Limits == nil {
+		t.Fatalf("stored account: %+v %v", got.Account, err)
+	}
+	if h, err := v.Harness(ctx, "claude"); err != nil || h.Account == nil || h.Account.ID != testAccount.ID {
+		t.Fatalf("harness account after a session read: %+v %v", h.Account, err)
+	}
+	if err := v.Stop(ctx, s.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, v, s.ID, StateExited)
+	want, err := v.SessionAccount(ctx, s.ID)
+	if err != nil || want.ID != testAccount.ID {
+		t.Fatalf("account after the exit: %+v %v", want, err)
+	}
+	if a, err := c.SessionAccount(ctx, s.ID); err != nil || !reflect.DeepEqual(a, want) {
+		t.Fatalf("client account after the exit: %+v %v", a, err)
+	}
+}
+
+func TestSessionAccountKeepsStartID(t *testing.T) {
+	t.Parallel()
+	var child atomic.Int32
+	live := func() (agentwire.Account, error) {
+		return agentwire.Account{Login: agentwire.LoginUnknown, Plan: "pro"}, nil
+	}
+	v, _ := newAccountVisor(t, accountDriver{FakeDriver: agentwire.FakeDriver{Script: scriptTurns}, child: &child, live: live}, Options{})
+	env := map[string]string{"ANTHROPIC_API_KEY": "key"}
+	s := startIdle(t, v, env)
+	a, err := v.SessionAccount(t.Context(), s.ID)
+	token, _ := agentwire.TokenAccount("claude", env)
+	if err != nil || a.ID != token.ID || a.Login != agentwire.LoginAPIKey || a.Plan != "pro" {
+		t.Fatalf("account %+v %v", a, err)
+	}
+	if h, err := v.Harness(t.Context(), "claude"); err != nil || h.Account != nil {
+		t.Fatalf("a token session read changed the harness: %+v %v", h.Account, err)
+	}
+}
+
+func TestSessionAccountNoEnvLeak(t *testing.T) {
+	t.Parallel()
+	const secret = "sk-ant-oat01-leak-check-7f3a"
+	var logs bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	var child atomic.Int32
+	v, c := newAccountVisor(t, accountDriver{FakeDriver: agentwire.FakeDriver{Script: scriptTurns}, child: &child}, Options{Logger: log})
+	ctx := t.Context()
+	s := startIdle(t, v, map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": secret})
+	pushLimits(t, v, s.ID, Limits{Windows: []LimitWindow{{Key: "five_hour", UsedPercent: 5}}})
+	got, err := c.Session(ctx, s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := c.SessionAccount(ctx, s.ID)
+	if err != nil || a.Login != agentwire.LoginToken {
+		t.Fatalf("account %+v %v", a, err)
+	}
+	sessionJSON, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accountJSON, err := json.Marshal(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventsJSON, err := json.Marshal(sessionEvents(t, v, s.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := v.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range map[string]string{"session": string(sessionJSON), "account": string(accountJSON), "events": string(eventsJSON), "logs": logs.String()} {
+		if strings.Contains(text, secret) {
+			t.Fatalf("the %s holds the token: %s", name, text)
+		}
+	}
+}
+
+func TestSessionAccountSyncsHarnessID(t *testing.T) {
+	t.Parallel()
+	var (
+		mu sync.Mutex
+		id = "claude-aaaaaaaaaaaaaaaaaaaa"
+	)
+	live := func() (agentwire.Account, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return agentwire.Account{ID: id, Login: agentwire.LoginSubscription, Plan: "max"}, nil
+	}
+	var child atomic.Int32
+	v, _ := newAccountVisor(t, accountDriver{FakeDriver: agentwire.FakeDriver{Script: scriptTurns}, child: &child, live: live}, Options{})
+	ctx := t.Context()
+	shared := startIdle(t, v, nil)
+	env := map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": "tok"}
+	own := startIdle(t, v, env)
+	token, _ := agentwire.TokenAccount("claude", env)
+	for _, want := range []string{"claude-aaaaaaaaaaaaaaaaaaaa", "claude-bbbbbbbbbbbbbbbbbbbb"} {
+		mu.Lock()
+		id = want
+		mu.Unlock()
+		if a, err := v.HarnessAccount(ctx, "claude"); err != nil || a.ID != want {
+			t.Fatalf("harness account %+v %v", a, err)
+		}
+		if s, err := v.Session(ctx, shared.ID); err != nil || s.Account == nil || s.Account.ID != want || s.Account.Login != agentwire.LoginSubscription {
+			t.Fatalf("shared session account %+v %v, want %s", s.Account, err, want)
+		}
+		if s, err := v.Session(ctx, own.ID); err != nil || s.Account == nil || s.Account.ID != token.ID {
+			t.Fatalf("token session account %+v %v", s.Account, err)
+		}
+	}
+}
+
+// pushLimits sends a limits event of a session, as its backend does, and
+// gives the events from after to the limits event.
+func pushLimits(t *testing.T, v *Visor, id string, l Limits) []Event {
+	t.Helper()
+	after := v.events.head()
+	st, err := v.Events(t.Context(), Filter{}, after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	v.mu.Lock()
+	rec := v.sessions[id]
+	v.mu.Unlock()
+	v.observe(rec, Event{Type: EventLimits, Limits: &l})
+	return collect(t, st, func(e Event) bool { return e.Type == EventLimits })
+}
+
+// startIdle starts a claude session with env and waits for its first turn.
+func startIdle(t *testing.T, v *Visor, env map[string]string) Session {
+	t.Helper()
+	s, err := v.Start(t.Context(), StartSpec{Harness: "claude", WorkingDir: t.TempDir(), Prompt: "hi", Env: env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return waitState(t, v, s.ID, StateIdle)
 }
 
 // loginVisor is a visor with a fake harness whose login runs in a PTY. The
@@ -599,46 +819,47 @@ echo 1.0.0
 	return v
 }
 
-// limitsDriver is a fake driver that counts the reads of a short-lived
+// accountDriver is a fake driver that counts the reads of a short-lived
 // child. live replaces the read of the session when it is set.
-type limitsDriver struct {
+type accountDriver struct {
 	agentwire.FakeDriver
 	child *atomic.Int32
-	live  func() (agentwire.Limits, error)
+	live  func() (agentwire.Account, error)
 }
 
-func (d limitsDriver) ReadLimits(ctx context.Context, q agentwire.ModelQuery) (agentwire.Limits, error) {
+func (d accountDriver) ReadAccount(ctx context.Context, q agentwire.ModelQuery) (agentwire.Account, error) {
 	d.child.Add(1)
-	return d.FakeDriver.ReadLimits(ctx, q)
+	return d.FakeDriver.ReadAccount(ctx, q)
 }
 
-func (d limitsDriver) Start(ctx context.Context, req agentwire.StartRequest) (agentwire.Session, error) {
+func (d accountDriver) Start(ctx context.Context, req agentwire.StartRequest) (agentwire.Session, error) {
 	s, err := d.FakeDriver.Start(ctx, req)
 	if err != nil || d.live == nil {
 		return s, err
 	}
-	return liveLimits{s, d.live}, nil
+	return liveAccount{s, d.live}, nil
 }
 
-type liveLimits struct {
+type liveAccount struct {
 	agentwire.Session
-	read func() (agentwire.Limits, error)
+	read func() (agentwire.Account, error)
 }
 
-func (s liveLimits) ReadLimits(context.Context) (agentwire.Limits, error) { return s.read() }
+func (s liveAccount) ReadAccount(context.Context) (agentwire.Account, error) { return s.read() }
 
-var testLimits = agentwire.Limits{Plan: "max", Windows: []agentwire.LimitWindow{
-	{Key: "five_hour", Minutes: 300, UsedPercent: 42},
-	{Key: "weekly", Minutes: 10080, Below: 75},
-}}
+var testAccount = agentwire.Account{ID: "claude-0123456789abcdef0123", Login: agentwire.LoginSubscription, Plan: "max",
+	Limits: &agentwire.Limits{Windows: []agentwire.LimitWindow{
+		{Key: "five_hour", Minutes: 300, UsedPercent: 42},
+		{Key: "weekly", Minutes: 10080, Below: 75},
+	}}}
 
-// newLimitsVisor serves a visor whose claude driver is d, and dials it.
-func newLimitsVisor(t *testing.T, d agentwire.Driver, backends ...Backend) (*Visor, *Client) {
+// newAccountVisor serves a visor whose claude driver is d, and dials it. o
+// adds backends and a logger.
+func newAccountVisor(t *testing.T, d agentwire.Driver, o Options) (*Visor, *Client) {
 	t.Helper()
-	v, err := New(t.Context(), Options{
-		Home: t.TempDir(), Backends: backends, Drivers: map[string]agentwire.Driver{"claude": d},
-		Harness: HarnessOptions{Names: []string{"claude"}, Path: t.TempDir(), Node: HarnessNodeOptions{Off: true}},
-	})
+	o.Home, o.Drivers = t.TempDir(), map[string]agentwire.Driver{"claude": d}
+	o.Harness = HarnessOptions{Names: []string{"claude"}, Path: t.TempDir(), Node: HarnessNodeOptions{Off: true}}
+	v, err := New(t.Context(), o)
 	if err != nil {
 		t.Fatal(err)
 	}

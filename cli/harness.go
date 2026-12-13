@@ -22,7 +22,7 @@ func (a *app) harnessCommand() *cli.Command {
 			{Name: "ls", Usage: "List the harnesses", Action: a.harnessLs},
 			{Name: "show", Usage: "Show one harness", ArgsUsage: name, Action: a.harnessShow},
 			{Name: "models", Usage: "List the models of a harness", ArgsUsage: name, Action: a.harnessModels},
-			{Name: "limits", Usage: "Read the plan limits of a harness", ArgsUsage: name, Action: a.harnessLimits},
+			{Name: "account", Usage: "Read the account and the plan limits of a harness", ArgsUsage: name, Action: a.harnessAccount},
 			{Name: "install", Usage: "Install a visor copy of a harness", ArgsUsage: name, Flags: []cli.Flag{version}, Action: a.harnessInstall},
 			{Name: "update", Usage: "Update a harness", ArgsUsage: name, Flags: []cli.Flag{version}, Action: a.harnessUpdate},
 			{
@@ -102,33 +102,44 @@ func (a *app) harnessModels(ctx context.Context, cmd *cli.Command) error {
 	})
 }
 
-func (a *app) harnessLimits(ctx context.Context, cmd *cli.Command) error {
+func (a *app) harnessAccount(ctx context.Context, cmd *cli.Command) error {
 	if err := args(cmd, 1, "<harness>"); err != nil {
 		return err
 	}
 	return a.with(ctx, cmd, func(h Visor) error {
-		l, err := h.HarnessLimits(ctx, cmd.Args().First())
+		acct, err := h.HarnessAccount(ctx, cmd.Args().First())
 		if err != nil {
 			return err
 		}
-		p := a.out(cmd)
-		if p.json {
-			return p.JSON(l)
-		}
-		t := p.Table("PLAN", "WINDOW", "SCOPE", "USED", "RESETS")
-		for _, w := range l.Windows {
-			used := fmt.Sprintf("%.0f%%", w.UsedPercent)
-			if w.Below > 0 {
-				used = fmt.Sprintf("<%.0f%%", w.Below)
-			}
-			resets := ""
-			if !w.ResetsAt.IsZero() {
-				resets = w.ResetsAt.Format(time.RFC3339)
-			}
-			t.Row(l.Plan, w.Key, w.Scope, used, resets)
-		}
-		return t.Flush()
+		return a.out(cmd).account(acct)
 	})
+}
+
+// account prints an account: one row of facts, then the limit windows.
+func (p printer) account(acct agentvisor.Account) error {
+	if p.json {
+		return p.JSON(acct)
+	}
+	t := p.Table("ACCOUNT", "LOGIN", "PLAN", "READ")
+	t.Row(acct.ID, string(acct.Login), acct.Plan, stamp(acct.ReadAt))
+	if err := t.Flush(); err != nil {
+		return err
+	}
+	if acct.Limits == nil {
+		return nil
+	}
+	if err := p.Line(""); err != nil {
+		return err
+	}
+	t = p.Table("WINDOW", "SCOPE", "USED", "RESETS")
+	for _, w := range acct.Limits.Windows {
+		used := fmt.Sprintf("%.0f%%", w.UsedPercent)
+		if w.Below > 0 {
+			used = fmt.Sprintf("<%.0f%%", w.Below)
+		}
+		t.Row(w.Key, w.Scope, used, stamp(w.ResetsAt))
+	}
+	return t.Flush()
 }
 
 func (a *app) harnessInstall(ctx context.Context, cmd *cli.Command) error {

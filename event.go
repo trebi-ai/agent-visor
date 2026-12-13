@@ -212,7 +212,7 @@ func (e Event) Wire() (agentwire.Event, bool) {
 		out.Usage = &w
 	}
 	if l := e.Limits; l != nil {
-		out.Limits = &agentwire.Limits{Plan: l.Plan, Rejected: l.Rejected}
+		out.Limits = &agentwire.Limits{Rejected: l.Rejected}
 		for _, w := range l.Windows {
 			out.Limits.Windows = append(out.Limits.Windows, agentwire.LimitWindow{Key: w.Key, Scope: w.Scope, Minutes: w.Minutes, UsedPercent: w.UsedPercent, ResetsAt: w.ResetsAt, Below: w.Below})
 		}

@@ -378,27 +378,25 @@ func (s *wireServer) do(c Call, r *Reply) error {
 	case OpClose:
 		s.closeSession(false)
 		return nil
-	case OpLimits:
-		return s.limits(ctx, r)
+	case OpAccount:
+		return s.account(ctx, r)
 	}
 	return fmt.Errorf("holder: unknown op %q", c.Op)
 }
 
-// limits reads the plan limits through the session.
-func (s *wireServer) limits(ctx context.Context, r *Reply) error {
-	sl, ok := s.sess.(agentwire.SessionLimits)
+// account reads the account through the session.
+func (s *wireServer) account(ctx context.Context, r *Reply) error {
+	sa, ok := s.sess.(agentwire.SessionAccount)
 	if !ok {
 		r.Code = CodeUnsupported
-		return errors.New("holder: the session reads no limits")
+		return errors.New("holder: the session reads no account")
 	}
-	l, err := sl.ReadLimits(ctx)
+	a, err := sa.ReadAccount(ctx)
 	switch {
 	case err == nil:
-		r.Limits = &l
+		r.Account = &a
 	case errors.Is(err, agentwire.ErrUnsupported):
 		r.Code = CodeUnsupported
-	case errors.Is(err, agentwire.ErrLimitsUnavailable):
-		r.Code = CodeLimitsUnavailable
 	}
 	return err
 }

@@ -89,11 +89,11 @@ func (c *Client) HarnessModels(ctx context.Context, name string) ([]Model, error
 	return out, c.do(ctx, http.MethodGet, harnessPath(name)+"/models", nil, &out)
 }
 
-// HarnessLimits reads the plan limits of a harness. It returns
-// ErrLimitsUnavailable when the login gets no limit numbers.
-func (c *Client) HarnessLimits(ctx context.Context, name string) (Limits, error) {
-	var out Limits
-	return out, c.do(ctx, http.MethodGet, harnessPath(name)+"/limits", nil, &out)
+// HarnessAccount reads the account of a harness. A login with no limit
+// numbers gives nil Limits.
+func (c *Client) HarnessAccount(ctx context.Context, name string) (Account, error) {
+	var out Account
+	return out, c.do(ctx, http.MethodGet, harnessPath(name)+"/account", nil, &out)
 }
 
 // SetHarnessEnv replaces the env of a harness.

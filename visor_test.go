@@ -64,7 +64,8 @@ type api interface {
 	WriteHarnessFile(ctx context.Context, name, key, content, ifMatch string) (FileContent, error)
 	LogoutHarness(ctx context.Context, name string) error
 	HarnessModels(ctx context.Context, name string) ([]Model, error)
-	HarnessLimits(ctx context.Context, name string) (Limits, error)
+	HarnessAccount(ctx context.Context, name string) (Account, error)
+	SessionAccount(ctx context.Context, id string) (Account, error)
 	SetHarnessEnv(ctx context.Context, name string, env map[string]string) error
 	Close(ctx context.Context) error
 }
@@ -359,6 +360,42 @@ func TestCrashMarksSessionsLost(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestBootFillsSessionAccount(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	env := map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": "tok"}
+	st, err := store.Open(t.Context(), filepath.Join(home, "visor.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, spec := range map[string]StartSpec{"ses_token": {Harness: "claude", Env: env}, "ses_shared": {Harness: "claude"}} {
+		now := time.Now().UTC()
+		data, _ := json.Marshal(Session{ID: id, Kind: KindWire, Harness: "claude", State: StateExited, CreatedAt: now, UpdatedAt: now}) //nolint:errchkjson // a plain struct
+		if err := st.Put(t.Context(), store.KindSession, id, data); err != nil {
+			t.Fatal(err)
+		}
+		if err := newSpecFile(home, id).write(spec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = st.Close() // test setup
+	v, err := New(t.Context(), Options{
+		Home: home, Harness: HarnessOptions{Names: []string{"claude"}, Path: t.TempDir(), Node: HarnessNodeOptions{Off: true}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close(context.Background())
+	token, _ := agentwire.TokenAccount("claude", env)
+	s, err := v.Session(t.Context(), "ses_token")
+	if err != nil || s.Account == nil || s.Account.ID != token.ID || s.Account.Login != agentwire.LoginToken || s.Account.Harness != "claude" {
+		t.Fatalf("token session account: %+v %v", s.Account, err)
+	}
+	if s, err := v.Session(t.Context(), "ses_shared"); err != nil || s.Account != nil {
+		t.Fatalf("a session with no harness account: %+v %v", s.Account, err)
+	}
 }
 
 func TestSlowReaderGetsEveryEvent(t *testing.T) {

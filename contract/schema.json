@@ -1,5 +1,33 @@
 {
   "$defs": {
+    "Account": {
+      "properties": {
+        "harness": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "limits": {
+          "$ref": "#/$defs/Limits"
+        },
+        "login": {
+          "type": "string"
+        },
+        "plan": {
+          "type": "string"
+        },
+        "read_at": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "harness",
+        "login"
+      ],
+      "type": "object"
+    },
     "Attachment": {
       "properties": {
         "data": {
@@ -214,6 +242,9 @@
     },
     "Harness": {
       "properties": {
+        "account": {
+          "$ref": "#/$defs/Account"
+        },
         "auth": {
           "type": "string"
         },
@@ -256,9 +287,6 @@
         },
         "latest": {
           "type": "string"
-        },
-        "limits": {
-          "$ref": "#/$defs/Limits"
         },
         "login": {
           "$ref": "#/$defs/Login"
@@ -536,9 +564,6 @@
     },
     "Limits": {
       "properties": {
-        "plan": {
-          "type": "string"
-        },
         "rejected": {
           "type": "boolean"
         },
@@ -836,6 +861,9 @@
     },
     "Session": {
       "properties": {
+        "account": {
+          "$ref": "#/$defs/Account"
+        },
         "created_at": {
           "format": "date-time",
           "type": "string"
@@ -1486,7 +1514,7 @@
       "type": "object"
     }
   },
-  "$id": "agent-visor/1",
+  "$id": "agent-visor/2",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "properties": {
     "answer": {
@@ -1528,14 +1556,14 @@
     "harness": {
       "$ref": "#/$defs/Harness"
     },
+    "harness_account": {
+      "$ref": "#/$defs/Account"
+    },
     "harness_auth": {
       "$ref": "#/$defs/authRequest"
     },
     "harness_env": {
       "$ref": "#/$defs/envRequest"
-    },
-    "harness_limits": {
-      "$ref": "#/$defs/Limits"
     },
     "harness_updates": {
       "$ref": "#/$defs/updatesRequest"
@@ -1605,6 +1633,9 @@
     },
     "session": {
       "$ref": "#/$defs/Session"
+    },
+    "session_account": {
+      "$ref": "#/$defs/Account"
     },
     "start_spec": {
       "$ref": "#/$defs/StartSpec"

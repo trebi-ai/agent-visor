@@ -91,6 +91,12 @@ func (c *Client) Session(ctx context.Context, id string) (Session, error) {
 	return out, c.do(ctx, http.MethodGet, "/v1/sessions/"+url.PathEscape(id), nil, &out)
 }
 
+// SessionAccount reads the account of a session.
+func (c *Client) SessionAccount(ctx context.Context, id string) (Account, error) {
+	var out Account
+	return out, c.do(ctx, http.MethodGet, "/v1/sessions/"+url.PathEscape(id)+"/account", nil, &out)
+}
+
 // Sessions lists the sessions that match f, oldest first.
 func (c *Client) Sessions(ctx context.Context, f Filter) ([]Session, error) {
 	var out []Session

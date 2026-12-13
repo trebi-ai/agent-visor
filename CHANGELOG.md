@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.13.0 (2026-12-13)
+
+- Added: `Visor.HarnessAccount` and `Client.HarnessAccount` read the account of a harness login: a stable `ID`, the `Login` type, the `Plan`, and the plan `Limits`. The `ID` is a hash of the vendor account id or of the login token. The route is `GET /v1/harnesses/{name}/account`. The CLI command is `harness account <name>`. A live session on the harness login reads the account with no new process. Else a short-lived child reads it. A login with no limit numbers gives an account with nil `Limits` and no error.
+- Added: `Session.Account`. A wire or pty session of a harness gets an account at start. A session on the harness login has the `ID`, `Login`, and `Plan` of the harness account. A session with a login token in its own env has the `ID` of that token, the `Login` `token` or `api_key`, and its own limits. When the `ID` of the harness account changes, the visor sets it on the live sessions on the harness login. An observed session has no account. At boot, the visor fills the account of an old session from its start spec.
+- Added: `Visor.SessionAccount` and `Client.SessionAccount` read the account of a session. A live session reads it through its process. Else the visor gives the stored account. The route is `GET /v1/sessions/{id}/account`. The CLI command is `session account <id>`.
+- Added: the holder op `account` with `Reply.Account`. The holder protocol stays at 2. A holder of an older build answers an unknown op. The visor then uses a child for a harness, or the stored account for a session.
+- Changed (breaking): `Harness.Account` replaces `Harness.Limits`. `Limits` has no `Plan`; the plan is on `Account`. The `limits` event has no `plan`.
+- Changed (breaking): `harness.Wire` has `Account` in place of `Limits`. A fake of `Wire` in a test needs it. `*agentwire.Runtime` satisfies it. `harness.Manager` has `Account`, `SavedAccount`, and `SetAccount` in place of `Limits`.
+- Changed (breaking): `cli.Visor` has `HarnessAccount` and `SessionAccount` in place of `HarnessLimits`. A custom `Options.Dial` must return a type with them. `Visor` and `Client` already have them.
+- Changed (breaking): the socket protocol is `agent-visor/2`. A client of version 1 does not dial a visor of version 2. A quiet upgrade to the new major waits 10 minutes at most.
+- Removed (breaking): `HarnessLimits`, `ErrLimitsUnavailable`, the socket code `limits_unavailable`, the route `GET /v1/harnesses/{name}/limits`, the CLI command `harness limits`, `holder.OpLimits`, and `holder.CodeLimitsUnavailable`.
+- Fixed: a session with its own login token wrote its pushed limits onto the harness. A session on another account then changed the limits of the harness. Now the limits of such a session stay on `Session.Account`, and the harness account does not change.
+- Migration: the visor drops the stored `limits` key of a harness. `Harness.Account` is nil until the first account read or the first pushed limits.
+- Requires agent-wire v0.21.0. The visor no longer uses the deprecated limits API of agent-wire.
+
 ## v0.12.0 (2026-12-11)
 
 - Fixed: `Harness.Latest` came from the release feed of the recipe, also when the installed copy came from npm. An npm copy then showed a newer version than npm had, and the check tried to update to it. Now the newest version follows the source of the installed copy. An npm copy reads npm. Other copies read the release feed. The visor keeps the answer for each source, so a move between npm and a native program never uses the old answer. A real visor copy and the install of a copy read the release feed.

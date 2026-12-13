@@ -15,6 +15,13 @@
   "env_keys": [
     "API_TOKEN"
   ],
+  "account": {
+    "id": "claude-0123456789abcdef0123",
+    "harness": "claude",
+    "login": "subscription",
+    "plan": "max",
+    "read_at": "2026-10-30T12:00:00Z"
+  },
   "updates": "keep",
   "kept_at": "2026-10-30T12:00:00Z",
   "pending": true,

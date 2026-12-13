@@ -64,8 +64,8 @@ var (
 	_ Handle  = (*wireHandle)(nil)
 	_ Handle  = (*heldWire)(nil)
 
-	_ limitsReader = (*wireHandle)(nil)
-	_ limitsReader = (*heldWire)(nil)
+	_ accountReader = (*wireHandle)(nil)
+	_ accountReader = (*heldWire)(nil)
 )
 
 // errHolderEnding means that the wire holder ends at idle. The visor waits
@@ -292,13 +292,13 @@ func (h *wireHandle) Close(ctx context.Context) error {
 
 func (h *wireHandle) Events() <-chan Event { return h.ch }
 
-// Limits reads the plan limits through the session.
-func (h *wireHandle) Limits(ctx context.Context) (agentwire.Limits, error) {
-	r, ok := h.s.(agentwire.SessionLimits)
+// Account reads the account through the session.
+func (h *wireHandle) Account(ctx context.Context) (agentwire.Account, error) {
+	r, ok := h.s.(agentwire.SessionAccount)
 	if !ok {
-		return agentwire.Limits{}, fmt.Errorf("%w: the session of %s reads no limits", agentwire.ErrUnsupported, h.id)
+		return agentwire.Account{}, fmt.Errorf("%w: the session of %s reads no account", agentwire.ErrUnsupported, h.id)
 	}
-	return r.ReadLimits(ctx)
+	return r.ReadAccount(ctx)
 }
 
 func (h *wireHandle) pump() {
@@ -342,21 +342,20 @@ func (h *heldWire) Answer(ctx context.Context, requestID string, a Answer) error
 	return err
 }
 
-// Limits reads the plan limits through the session in the holder. An old
-// holder answers an unknown op, and the caller falls back to a child.
-func (h *heldWire) Limits(ctx context.Context) (agentwire.Limits, error) {
-	r, err := h.call(ctx, holder.Call{Op: holder.OpLimits})
+// Account reads the account through the session in the holder. An old
+// holder answers an unknown op, and the caller falls back to a child or to
+// the stored account.
+func (h *heldWire) Account(ctx context.Context) (agentwire.Account, error) {
+	r, err := h.call(ctx, holder.Call{Op: holder.OpAccount})
 	switch {
 	case r.Code == holder.CodeUnsupported:
-		return agentwire.Limits{}, fmt.Errorf("%w: %s", agentwire.ErrUnsupported, r.Error)
-	case r.Code == holder.CodeLimitsUnavailable:
-		return agentwire.Limits{}, agentwire.ErrLimitsUnavailable
+		return agentwire.Account{}, fmt.Errorf("%w: %s", agentwire.ErrUnsupported, r.Error)
 	case err != nil:
-		return agentwire.Limits{}, fmt.Errorf("limits of %s: %w", h.id, err)
-	case r.Limits == nil:
-		return agentwire.Limits{}, fmt.Errorf("limits of %s: the holder sent no limits", h.id)
+		return agentwire.Account{}, fmt.Errorf("account of %s: %w", h.id, err)
+	case r.Account == nil:
+		return agentwire.Account{}, fmt.Errorf("account of %s: the holder sent no account", h.id)
 	}
-	return *r.Limits, nil
+	return *r.Account, nil
 }
 
 // Close ends the session and waits for the holder to report the exit.

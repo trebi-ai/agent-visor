@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	agentwire "github.com/trebi-ai/agent-wire"
+
 	agentvisor "github.com/trebi-ai/agent-visor"
 )
 
@@ -179,12 +181,21 @@ func (f *fakeVisor) OwnHarnessFile(context.Context, string, string, agentvisor.O
 
 func (f *fakeVisor) LogoutHarness(context.Context, string) error { return agentvisor.ErrUnsupported }
 
-func (f *fakeVisor) HarnessLimits(context.Context, string) (agentvisor.Limits, error) {
+func (f *fakeVisor) HarnessAccount(context.Context, string) (agentvisor.Account, error) {
 	reset := time.Date(2026, 12, 4, 15, 0, 0, 0, time.UTC)
-	return agentvisor.Limits{Plan: "max", Windows: []agentvisor.LimitWindow{
-		{Key: "five_hour", UsedPercent: 42, ResetsAt: reset},
-		{Key: "weekly", Scope: "opus", Below: 75},
-	}}, nil
+	return agentvisor.Account{ID: "claude-0123456789abcdef0123", Harness: "claude", Login: agentwire.LoginSubscription, Plan: "max",
+		ReadAt: time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC),
+		Limits: &agentvisor.Limits{Windows: []agentvisor.LimitWindow{
+			{Key: "five_hour", UsedPercent: 42, ResetsAt: reset},
+			{Key: "weekly", Scope: "opus", Below: 75},
+		}}}, nil
+}
+
+func (f *fakeVisor) SessionAccount(_ context.Context, id string) (agentvisor.Account, error) {
+	if _, err := f.Session(context.Background(), id); err != nil {
+		return agentvisor.Account{}, err
+	}
+	return agentvisor.Account{ID: "claude-fedcba9876543210fedc", Harness: "claude", Login: agentwire.LoginToken}, nil
 }
 
 func (f *fakeVisor) HarnessModels(context.Context, string) ([]agentvisor.Model, error) {
@@ -209,23 +220,24 @@ func (b *syncBuffer) String() string {
 func TestGolden(t *testing.T) {
 	t.Parallel()
 	for name, args := range map[string][]string{
-		"ls.txt":             {"ls"},
-		"ls.json":            {"--json", "ls"},
-		"ls_all.txt":         {"ls", "--all"},
-		"session_ls.txt":     {"session", "ls"},
-		"session_ls.json":    {"session", "ls", "--json"},
-		"session_ls_all.txt": {"session", "ls", "--all"},
-		"session_show.txt":   {"session", "show", "ses_b"},
-		"workdir_ls.txt":     {"workdir", "ls"},
-		"project_show.txt":   {"project", "show", "prj_notes"},
-		"status.txt":         {"status"},
-		"harness_ls.txt":     {"harness", "ls"},
-		"harness_ls.json":    {"--json", "harness", "ls"},
-		"harness_show.txt":   {"harness", "show", "claude"},
-		"harness_models.txt": {"harness", "models", "claude"},
-		"harness_limits.txt": {"harness", "limits", "claude"},
-		"harness_login.txt":  {"harness", "login", "codex"},
-		"harness_files.txt":  {"harness", "files", "claude"},
+		"ls.txt":              {"ls"},
+		"ls.json":             {"--json", "ls"},
+		"ls_all.txt":          {"ls", "--all"},
+		"session_ls.txt":      {"session", "ls"},
+		"session_ls.json":     {"session", "ls", "--json"},
+		"session_ls_all.txt":  {"session", "ls", "--all"},
+		"session_show.txt":    {"session", "show", "ses_b"},
+		"workdir_ls.txt":      {"workdir", "ls"},
+		"project_show.txt":    {"project", "show", "prj_notes"},
+		"status.txt":          {"status"},
+		"harness_ls.txt":      {"harness", "ls"},
+		"harness_ls.json":     {"--json", "harness", "ls"},
+		"harness_show.txt":    {"harness", "show", "claude"},
+		"harness_models.txt":  {"harness", "models", "claude"},
+		"harness_account.txt": {"harness", "account", "claude"},
+		"session_account.txt": {"session", "account", "ses_b"},
+		"harness_login.txt":   {"harness", "login", "codex"},
+		"harness_files.txt":   {"harness", "files", "claude"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

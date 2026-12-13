@@ -1,6 +1,6 @@
 {
   "build": "v1.2.3",
-  "protocol": "agent-visor/1",
+  "protocol": "agent-visor/2",
   "client": "example",
   "home": "/home/u/.example/visor",
   "seq": 42,

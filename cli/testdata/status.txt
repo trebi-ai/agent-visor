@@ -1,5 +1,5 @@
 build     test
-protocol  agent-visor/1
+protocol  agent-visor/2
 home      /visor
 socket    /visor/visor.sock
 pid       1

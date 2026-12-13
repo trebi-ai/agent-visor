@@ -63,24 +63,27 @@ func TestWireHolderEndsAtIdle(t *testing.T) {
 	checkSessionSeq(t, v, s.ID)
 }
 
-// TestWireHolderReadsLimits reads the plan limits through a holder in a turn.
-func TestWireHolderReadsLimits(t *testing.T) {
+// TestWireHolderReadsAccount reads the account through a holder in a turn.
+func TestWireHolderReadsAccount(t *testing.T) {
 	t.Parallel()
 	home := shortHome(t)
-	raw, err := json.Marshal(testLimits)
+	raw, err := json.Marshal(testAccount)
 	if err != nil {
 		t.Fatal(err)
 	}
-	v := newHeldVisor(t, home, scriptGate, map[string]string{"GATE": filepath.Join(home, "never"), agentwire.FakeLimitsEnv: string(raw)})
+	v := newHeldVisor(t, home, scriptGate, map[string]string{"GATE": filepath.Join(home, "never"), agentwire.FakeAccountEnv: string(raw)})
 	defer v.Close(context.Background())
 	s, err := v.Start(t.Context(), StartSpec{Harness: "fake", WorkingDir: t.TempDir(), Prompt: "hi"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	waitState(t, v, s.ID, StateRunning)
-	l, err := v.HarnessLimits(t.Context(), "fake")
-	if err != nil || l.Plan != "max" || l.Windows[1].Below != 75 {
-		t.Fatalf("limits through the holder: %+v %v", l, err)
+	a, err := v.HarnessAccount(t.Context(), "fake")
+	if err != nil || a.ID != testAccount.ID || a.Harness != "fake" || a.Plan != "max" || a.Limits == nil || a.Limits.Windows[1].Below != 75 {
+		t.Fatalf("account through the holder: %+v %v", a, err)
+	}
+	if a, err := v.SessionAccount(t.Context(), s.ID); err != nil || a.ID != testAccount.ID {
+		t.Fatalf("session account through the holder: %+v %v", a, err)
 	}
 }
 
