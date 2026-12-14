@@ -11,6 +11,7 @@ Status: early. The library core works in the process. The socket, the CLI, and t
 - Starts agent sessions over agent-wire, vendor TUIs in a PTY, shells, and scripts.
 - Keeps each session in a holder process, so a session survives a visor upgrade.
 - Keeps an event log with a sequence number. A client that connects again reads the events that it missed.
+- Gives the token totals of a session from its event log: the total, the total for each model, the usage of each sub-agent tool call, and the usage since the last turn end.
 - Lets a client attach to a session as a terminal or as a chat view, and hand a session over between the two.
 - Finds projects from paths and manages workdirs: the main checkout, git worktrees, and plain folders.
 - Detects, installs, updates, and logs in to the harnesses (Claude Code, Codex, and others), lists their models, and reads their accounts and plan limits. It installs Claude Code, Codex, and OpenCode from the vendor download, and the others with npm. When the machine has no npm, it downloads a private Node.

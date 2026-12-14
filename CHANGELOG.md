@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.14.0 (2026-12-14)
+
+- Added: `Usage` carries `CacheCreation5m`, `CacheCreation1h`, `Reasoning`, `MessageID`, and `ParentToolUseID` from agent-wire. `Result.Models` carries the usage of a turn for each model. `Event.Wire` gives all of them back.
+- Added: `Visor.SessionUsage` and `Client.SessionUsage` give the token totals of a session: `Total` (the sum of the turn usage), `Models` (the total for each model), `Tools` (the usage of each sub-agent tool call), and `Pending` (the usage since the last result). The visor folds them from the event log, so they survive a restart. The route is `GET /v1/sessions/{id}/usage`. The CLI command is `session usage <id>`.
+- Changed (breaking): `cli.Visor` has `SessionUsage`. A custom `Options.Dial` must return a type with it. `Visor` and `Client` already have it.
+- Fixed: a usage field that agent-wire added did not reach the event log. Now each field of the agent-wire usage has a field in the visor usage, and a test checks it.
+- Requires agent-wire v0.22.0. The socket protocol stays `agent-visor/2`.
+
 ## v0.13.0 (2026-12-13)
 
 - Added: `Visor.HarnessAccount` and `Client.HarnessAccount` read the account of a harness login: a stable `ID`, the `Login` type, the `Plan`, and the plan `Limits`. The `ID` is a hash of the vendor account id or of the login token. The route is `GET /v1/harnesses/{name}/account`. The CLI command is `harness account <name>`. A live session on the harness login reads the account with no new process. Else a short-lived child reads it. A login with no limit numbers gives an account with nil `Limits` and no error.

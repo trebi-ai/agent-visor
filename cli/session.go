@@ -48,6 +48,7 @@ func (a *app) sessionCommand() *cli.Command {
 			},
 			{Name: "show", Usage: "Show one session", ArgsUsage: id, Action: a.sessionShow},
 			{Name: "account", Usage: "Read the account and the plan limits of a session", ArgsUsage: id, Action: a.sessionAccount},
+			{Name: "usage", Usage: "Show the token totals of a session", ArgsUsage: id, Action: a.sessionUsage},
 			{
 				Name: "logs", Usage: "Print the events of a session", ArgsUsage: id, Action: a.sessionLogs,
 				Flags: []cli.Flag{
@@ -177,6 +178,19 @@ func (a *app) sessionAccount(ctx context.Context, cmd *cli.Command) error {
 			return err
 		}
 		return a.out(cmd).account(acct)
+	})
+}
+
+func (a *app) sessionUsage(ctx context.Context, cmd *cli.Command) error {
+	if err := args(cmd, 1, "<session-id>"); err != nil {
+		return err
+	}
+	return a.with(ctx, cmd, func(v Visor) error {
+		u, err := v.SessionUsage(ctx, cmd.Args().First())
+		if err != nil {
+			return err
+		}
+		return a.out(cmd).usage(u)
 	})
 }
 
@@ -332,6 +346,28 @@ func (p printer) event(e agentvisor.Event) error {
 	return p.Line("%6d  %-15s %s", e.Seq, e.Type, short(eventText(e), 120))
 }
 
+// usage prints the token totals of a session as one table.
+func (p printer) usage(u agentvisor.SessionUsage) error {
+	if p.json {
+		return p.JSON(u)
+	}
+	t := p.Table("ROW", "NAME", "INPUT", "OUTPUT", "CACHE READ", "CACHE WRITE 5M", "CACHE WRITE 1H", "OTHER CACHE WRITE", "REASONING")
+	row := func(kind, name string, x agentvisor.Usage) {
+		n := func(v int64) string { return strconv.FormatInt(v, 10) }
+		other := x.CacheCreation - x.CacheCreation5m - x.CacheCreation1h
+		t.Row(kind, name, n(x.Input), n(x.Output), n(x.CacheRead), n(x.CacheCreation5m), n(x.CacheCreation1h), n(other), n(x.Reasoning))
+	}
+	row("total", "", u.Total)
+	for _, m := range u.Models {
+		row("model", m.Model, m)
+	}
+	for _, x := range u.Tools {
+		row("tool", x.ParentToolUseID, x)
+	}
+	row("pending", "", u.Pending)
+	return t.Flush()
+}
+
 // liveStates are the states that ls shows without --all.
 func liveStates() []agentvisor.State {
 	return []agentvisor.State{
@@ -358,7 +394,9 @@ func eventText(e agentvisor.Event) string {
 	case e.Result != nil:
 		return strings.Join(slices.DeleteFunc([]string{e.Result.Subtype, e.Result.Text}, isEmpty), " ")
 	case e.Usage != nil:
-		return fmt.Sprintf("in %d out %d", e.Usage.Input, e.Usage.Output)
+		return strings.Join(slices.DeleteFunc([]string{
+			fmt.Sprintf("in %d out %d", e.Usage.Input, e.Usage.Output), e.Usage.Model, e.Usage.MessageID,
+		}, isEmpty), " ")
 	case e.ExitCode != nil:
 		return strings.TrimSpace(fmt.Sprintf("code %d %s", *e.ExitCode, e.Error))
 	}

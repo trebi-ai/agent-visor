@@ -198,6 +198,22 @@ func (f *fakeVisor) SessionAccount(_ context.Context, id string) (agentvisor.Acc
 	return agentvisor.Account{ID: "claude-fedcba9876543210fedc", Harness: "claude", Login: agentwire.LoginToken}, nil
 }
 
+func (f *fakeVisor) SessionUsage(_ context.Context, id string) (agentvisor.SessionUsage, error) {
+	if _, err := f.Session(context.Background(), id); err != nil {
+		return agentvisor.SessionUsage{}, err
+	}
+	return agentvisor.SessionUsage{
+		Session: id, Seq: 48,
+		Total: agentvisor.Usage{Input: 1200, Output: 340, CacheRead: 9000, CacheCreation: 700, CacheCreation5m: 200, CacheCreation1h: 400, Reasoning: 120},
+		Models: []agentvisor.Usage{
+			{Model: "claude-haiku-4-5", Input: 200, Output: 40, CacheRead: 1000, CacheCreation: 100, CacheCreation5m: 100},
+			{Model: "claude-sonnet-4-5", Input: 1000, Output: 300, CacheRead: 8000, CacheCreation: 600, CacheCreation5m: 100, CacheCreation1h: 400, Reasoning: 120},
+		},
+		Tools:   []agentvisor.Usage{{ParentToolUseID: "toolu_01", Model: "claude-haiku-4-5", Input: 200, Output: 40, CacheRead: 1000, CacheCreation: 100, CacheCreation5m: 100}},
+		Pending: agentvisor.Usage{Input: 30, Output: 5},
+	}, nil
+}
+
 func (f *fakeVisor) HarnessModels(context.Context, string) ([]agentvisor.Model, error) {
 	return []agentvisor.Model{
 		{ID: "opus", Name: "Opus", Default: true, Efforts: []string{"low", "medium", "high"}},
@@ -236,6 +252,7 @@ func TestGolden(t *testing.T) {
 		"harness_models.txt":  {"harness", "models", "claude"},
 		"harness_account.txt": {"harness", "account", "claude"},
 		"session_account.txt": {"session", "account", "ses_b"},
+		"session_usage.txt":   {"session", "usage", "ses_b"},
 		"harness_login.txt":   {"harness", "login", "codex"},
 		"harness_files.txt":   {"harness", "files", "claude"},
 	} {

@@ -80,6 +80,7 @@ type Visor interface {
 	HarnessModels(ctx context.Context, name string) ([]agentvisor.Model, error)
 	HarnessAccount(ctx context.Context, name string) (agentvisor.Account, error)
 	SessionAccount(ctx context.Context, id string) (agentvisor.Account, error)
+	SessionUsage(ctx context.Context, id string) (agentvisor.SessionUsage, error)
 	Close(ctx context.Context) error
 }
 

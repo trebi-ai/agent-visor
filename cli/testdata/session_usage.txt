@@ -1,0 +1,6 @@
+ROW      NAME               INPUT  OUTPUT  CACHE READ  CACHE WRITE 5M  CACHE WRITE 1H  OTHER CACHE WRITE  REASONING
+total    -                  1200   340     9000        200             400             100                120
+model    claude-haiku-4-5   200    40      1000        100             0               0                  0
+model    claude-sonnet-4-5  1000   300     8000        100             400             100                120
+tool     toolu_01           200    40      1000        100             0               0                  0
+pending  -                  30     5       0           0               0               0                  0
