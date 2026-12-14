@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -66,6 +67,7 @@ type api interface {
 	HarnessModels(ctx context.Context, name string) ([]Model, error)
 	HarnessAccount(ctx context.Context, name string) (Account, error)
 	SessionAccount(ctx context.Context, id string) (Account, error)
+	SessionUsage(ctx context.Context, id string) (SessionUsage, error)
 	SetHarnessEnv(ctx context.Context, name string, env map[string]string) error
 	Close(ctx context.Context) error
 }
@@ -101,6 +103,13 @@ done`
   *decision*) echo '{"type":"assistant","text":"allowed"}'; echo '{"type":"result","subtype":"success","session_id":"v1"}';;
   *) echo '{"type":"init","session_id":"v1"}'; echo '{"type":"permission","id":"p1","tool":"Bash","question":"Run it?"}';;
   esac
+done`
+	scriptUsage = `while read -r line; do
+  echo '{"type":"init","session_id":"v1"}'
+  echo '{"type":"usage","input":3,"output":1,"model":"m2","message_id":"msg_A","parent_tool_use_id":"toolu_T"}'
+  echo '{"type":"usage","input":3,"output":7,"cache_creation":10,"cache_creation_1h":10,"model":"m2","message_id":"msg_A","parent_tool_use_id":"toolu_T"}'
+  echo '{"type":"usage","input":5,"output":2,"model":"m1","message_id":"msg_M"}'
+  echo '{"type":"result","subtype":"success","session_id":"v1","usage":{"input":8,"output":9,"cache_creation":10,"cache_creation_1h":10,"reasoning":4},"models":[{"model":"m1","input":5,"output":2,"reasoning":4},{"model":"m2","input":3,"output":7,"cache_creation":10,"cache_creation_1h":10}]}'
 done`
 	scriptHang = `while read -r line; do
   echo '{"type":"init","session_id":"v1"}'
@@ -589,6 +598,46 @@ func TestNewestLocked(t *testing.T) {
 	}
 	if rec := v.newestLocked(func(*Session) bool { return false }); rec != nil {
 		t.Fatalf("no match gave %+v", rec)
+	}
+}
+
+func TestSessionUsage(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	sock := shortSocket(t)
+	v := newTestVisor(t, home, scriptUsage, nil)
+	ts := serveTest(t, v, sock)
+	c := &served{Client: dialTest(t, sock), ts: ts}
+	defer c.Close(context.Background())
+	s, err := v.Start(t.Context(), StartSpec{Harness: "fake", WorkingDir: t.TempDir(), Prompt: "hi"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, v, s.ID, StateIdle)
+	got, err := v.SessionUsage(t.Context(), s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := SessionUsage{
+		Session: s.ID, Seq: got.Seq,
+		Total: Usage{Input: 8, Output: 9, CacheCreation: 10, CacheCreation1h: 10, Reasoning: 4},
+		Models: []Usage{
+			{Model: "m1", Input: 5, Output: 2, Reasoning: 4},
+			{Model: "m2", Input: 3, Output: 7, CacheCreation: 10, CacheCreation1h: 10},
+		},
+		Tools: []Usage{{Model: "m2", Input: 3, Output: 7, CacheCreation: 10, CacheCreation1h: 10, ParentToolUseID: "toolu_T"}},
+	}
+	if got.Seq == 0 || !reflect.DeepEqual(got, want) {
+		t.Fatalf("visor usage %+v\nwant %+v", got, want)
+	}
+	remote, err := c.SessionUsage(t.Context(), s.ID)
+	if err != nil || !reflect.DeepEqual(remote, got) {
+		t.Fatalf("client usage %+v %v, want %+v", remote, err, got)
+	}
+	for name, a := range map[string]api{"visor": v, "client": c} {
+		if _, err := a.SessionUsage(t.Context(), "nope"); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("%s: unknown session: %v", name, err)
+		}
 	}
 }
 

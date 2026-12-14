@@ -1,0 +1,45 @@
+{
+  "session": "ses_1",
+  "seq": 48,
+  "total": {
+    "input": 1200,
+    "output": 300
+  },
+  "models": [
+    {
+      "input": 200,
+      "output": 40,
+      "model": "haiku"
+    },
+    {
+      "input": 1000,
+      "output": 260,
+      "model": "sonnet"
+    }
+  ],
+  "tools": [
+    {
+      "input": 200,
+      "output": 40,
+      "cache_read": 9000,
+      "cache_creation": 700,
+      "cache_creation_5m": 200,
+      "cache_creation_1h": 400,
+      "reasoning": 12,
+      "model": "haiku",
+      "parent_tool_use_id": "t2",
+      "cost_usd": 0.01
+    }
+  ],
+  "pending": {
+    "input": 200,
+    "output": 40,
+    "cache_read": 9000,
+    "cache_creation": 700,
+    "cache_creation_5m": 200,
+    "cache_creation_1h": 400,
+    "reasoning": 12,
+    "model": "haiku",
+    "cost_usd": 0.01
+  }
+}

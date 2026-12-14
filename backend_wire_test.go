@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -24,6 +25,18 @@ const scriptGate = `while read -r line; do
   while [ ! -f "$GATE" ]; do sleep 0.05; done
   echo '{"type":"assistant","text":"step2"}'
   echo '{"type":"result","subtype":"success","session_id":"v1"}'
+done`
+
+// scriptGateUsage is scriptGate with the usage of one sub-agent call and one
+// main-agent call.
+const scriptGateUsage = `while read -r line; do
+  echo '{"type":"init","session_id":"v1"}'
+  echo '{"type":"usage","input":2,"output":1,"model":"m2","message_id":"msg_A","parent_tool_use_id":"toolu_T"}'
+  echo '{"type":"assistant","text":"step1"}'
+  while [ ! -f "$GATE" ]; do sleep 0.05; done
+  echo '{"type":"usage","input":2,"output":6,"model":"m2","message_id":"msg_A","parent_tool_use_id":"toolu_T"}'
+  echo '{"type":"usage","input":4,"output":3,"model":"m1","message_id":"msg_M"}'
+  echo '{"type":"result","subtype":"success","session_id":"v1","usage":{"input":6,"output":9},"models":[{"model":"m1","input":4,"output":3},{"model":"m2","input":2,"output":6}]}'
 done`
 
 func TestWireHolderEndsAtIdle(t *testing.T) {
@@ -96,7 +109,7 @@ func TestWireHolderSurvivesVisorKill(t *testing.T) {
 			t.Parallel()
 			home := shortHome(t)
 			gate := filepath.Join(home, "gate")
-			id := runKilledVisor(t, home, gate)
+			id := runKilledVisor(t, home, gate, scriptGate)
 			if mode == "spool" {
 				// The holder ends with no visor and keeps the events in its spool.
 				touch(t, gate)
@@ -126,6 +139,50 @@ func TestWireHolderSurvivesVisorKill(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestSessionUsageAcrossVisorKill kills a visor process in a turn. The usage
+// totals of the next visor are the same as in a run with no kill.
+func TestSessionUsageAcrossVisorKill(t *testing.T) {
+	t.Parallel()
+	usageOf := func(t *testing.T, v *Visor, id string) SessionUsage {
+		t.Helper()
+		if got := waitState(t, v, id, StateSuspended); got.Turns != 1 {
+			t.Fatalf("turns: %d", got.Turns)
+		}
+		u, err := v.SessionUsage(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		u.Session, u.Seq = "", 0
+		return u
+	}
+	home := shortHome(t)
+	gate := filepath.Join(home, "gate")
+	touch(t, gate)
+	plain := newHeldVisor(t, home, scriptGateUsage, map[string]string{"GATE": gate})
+	defer plain.Close(context.Background())
+	s, err := plain.Start(t.Context(), StartSpec{Harness: "fake", WorkingDir: t.TempDir(), Prompt: "go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := usageOf(t, plain, s.ID)
+	if want.Total.Output != 9 || len(want.Tools) != 1 || want.Tools[0].Output != 6 {
+		t.Fatalf("usage with no kill: %+v", want)
+	}
+
+	home = shortHome(t)
+	gate = filepath.Join(home, "gate")
+	id := runKilledVisor(t, home, gate, scriptGateUsage)
+	v := newHeldVisor(t, home, scriptGateUsage, map[string]string{"GATE": gate})
+	defer v.Close(context.Background())
+	if _, err := v.SessionUsage(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	touch(t, gate)
+	if got := usageOf(t, v, id); !reflect.DeepEqual(got, want) {
+		t.Fatalf("usage after the kill %+v\nwant %+v", got, want)
 	}
 }
 
@@ -165,8 +222,8 @@ func TestWireHolderKeepsRequestAcrossRestart(t *testing.T) {
 // kills. It prints the session id when the turn runs.
 func runChildVisor() int {
 	ctx := context.Background()
-	home, gate := os.Getenv("AV_TEST_HOME"), os.Getenv("AV_TEST_GATE")
-	v, err := New(ctx, Options{Home: home, Client: "test", Env: map[string]string{agentwire.FakeScriptEnv: scriptGate, "GATE": gate}})
+	home, gate, script := os.Getenv("AV_TEST_HOME"), os.Getenv("AV_TEST_GATE"), os.Getenv("AV_TEST_SCRIPT")
+	v, err := New(ctx, Options{Home: home, Client: "test", Env: map[string]string{agentwire.FakeScriptEnv: script, "GATE": gate}})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -195,10 +252,10 @@ func runChildVisor() int {
 	select {} // the test kills this process
 }
 
-func runKilledVisor(t *testing.T, home, gate string) string {
+func runKilledVisor(t *testing.T, home, gate, script string) string {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), os.Args[0], "visor-child")
-	cmd.Env = append(os.Environ(), "AV_TEST_HOME="+home, "AV_TEST_GATE="+gate)
+	cmd.Env = append(os.Environ(), "AV_TEST_HOME="+home, "AV_TEST_GATE="+gate, "AV_TEST_SCRIPT="+script)
 	cmd.Stderr = os.Stderr
 	out, err := cmd.StdoutPipe()
 	if err != nil {

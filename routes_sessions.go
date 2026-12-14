@@ -8,6 +8,7 @@ func (s *Server) sessionRoutes() []route {
 		{"GET /v1/sessions", s.listSessions},
 		{"GET /v1/sessions/{id}", s.getSession},
 		{"GET /v1/sessions/{id}/account", s.sessionAccount},
+		{"GET /v1/sessions/{id}/usage", s.sessionUsage},
 		{"DELETE /v1/sessions/{id}", s.stopSession},
 		{"POST /v1/sessions/{id}/send", s.sendSession},
 		{"POST /v1/sessions/{id}/interrupt", s.interruptSession},
@@ -53,6 +54,11 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) sessionAccount(w http.ResponseWriter, r *http.Request) {
 	out, err := s.v.SessionAccount(r.Context(), r.PathValue("id"))
+	s.reply(w, http.StatusOK, out, err)
+}
+
+func (s *Server) sessionUsage(w http.ResponseWriter, r *http.Request) {
+	out, err := s.v.SessionUsage(r.Context(), r.PathValue("id"))
 	s.reply(w, http.StatusOK, out, err)
 }
 

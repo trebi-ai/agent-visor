@@ -966,6 +966,41 @@
       ],
       "type": "object"
     },
+    "SessionUsage": {
+      "properties": {
+        "models": {
+          "items": {
+            "$ref": "#/$defs/Usage"
+          },
+          "type": "array"
+        },
+        "pending": {
+          "$ref": "#/$defs/Usage"
+        },
+        "seq": {
+          "type": "integer"
+        },
+        "session": {
+          "type": "string"
+        },
+        "tools": {
+          "items": {
+            "$ref": "#/$defs/Usage"
+          },
+          "type": "array"
+        },
+        "total": {
+          "$ref": "#/$defs/Usage"
+        }
+      },
+      "required": [
+        "session",
+        "seq",
+        "total",
+        "pending"
+      ],
+      "type": "object"
+    },
     "Skill": {
       "properties": {
         "dir": {
@@ -1657,6 +1692,9 @@
     },
     "session_account": {
       "$ref": "#/$defs/Account"
+    },
+    "session_usage": {
+      "$ref": "#/$defs/SessionUsage"
     },
     "start_spec": {
       "$ref": "#/$defs/StartSpec"

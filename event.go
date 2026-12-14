@@ -254,6 +254,29 @@ func (u Usage) wire() agentwire.Usage {
 	}
 }
 
+// add adds the counters and the cost of o. A zero u takes the model of o;
+// else u keeps its model only when o has the same one. The ids stay.
+func (u *Usage) add(o Usage) {
+	model := o.Model
+	if !u.zero() && u.Model != o.Model {
+		model = ""
+	}
+	u.Input += o.Input
+	u.Output += o.Output
+	u.CacheRead += o.CacheRead
+	u.CacheCreation += o.CacheCreation
+	u.CacheCreation5m += o.CacheCreation5m
+	u.CacheCreation1h += o.CacheCreation1h
+	u.Reasoning += o.Reasoning
+	u.CostUSD += o.CostUSD
+	u.Model = model
+}
+
+func (u Usage) zero() bool {
+	return u.Input == 0 && u.Output == 0 && u.CacheRead == 0 && u.CacheCreation == 0 && u.CacheCreation5m == 0 &&
+		u.CacheCreation1h == 0 && u.Reasoning == 0 && u.CostUSD == 0 && u.Model == ""
+}
+
 func newEventStream(ctx context.Context) (*EventStream, context.Context) {
 	ctx, cancel := context.WithCancel(ctx)
 	return &EventStream{ch: make(chan Event), cancel: cancel, done: make(chan struct{})}, ctx

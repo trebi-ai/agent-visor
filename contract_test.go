@@ -100,6 +100,13 @@ func contractFixtures() []fixture {
 				Model: "haiku", MessageID: "msg_01", ParentToolUseID: "t2", CostUSD: 0.01,
 			}},
 		}},
+		{"session_usage", SessionUsage{
+			Session: "ses_1", Seq: 48,
+			Total:   Usage{Input: 1200, Output: 300},
+			Models:  []Usage{{Input: 200, Output: 40, Model: "haiku"}, {Input: 1000, Output: 260, Model: "sonnet"}},
+			Tools:   []Usage{{Input: 200, Output: 40, CacheRead: 9000, CacheCreation: 700, CacheCreation5m: 200, CacheCreation1h: 400, Reasoning: 12, Model: "haiku", ParentToolUseID: "t2", CostUSD: 0.01}},
+			Pending: Usage{Input: 200, Output: 40, CacheRead: 9000, CacheCreation: 700, CacheCreation5m: 200, CacheCreation1h: 400, Reasoning: 12, Model: "haiku", CostUSD: 0.01},
+		}},
 		{"hook_call", HookCall{
 			Harness: "claude", Session: "ses_1", At: at,
 			Payload: json.RawMessage(`{"session_id":"v-1","cwd":"/src/app","hook_event_name":"Stop","last_assistant_message":"Done."}`),

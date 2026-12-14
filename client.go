@@ -97,6 +97,13 @@ func (c *Client) SessionAccount(ctx context.Context, id string) (Account, error)
 	return out, c.do(ctx, http.MethodGet, "/v1/sessions/"+url.PathEscape(id)+"/account", nil, &out)
 }
 
+// SessionUsage reads the token totals of a session. A visor before this
+// route gives the error "status 404", not ErrNotFound.
+func (c *Client) SessionUsage(ctx context.Context, id string) (SessionUsage, error) {
+	var out SessionUsage
+	return out, c.do(ctx, http.MethodGet, "/v1/sessions/"+url.PathEscape(id)+"/usage", nil, &out)
+}
+
 // Sessions lists the sessions that match f, oldest first.
 func (c *Client) Sessions(ctx context.Context, f Filter) ([]Session, error) {
 	var out []Session
