@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.15.0 (unreleased)
+## v0.15.0 (2026-12-14)
 
 - Added: `Visor.SessionSpans` and `Client.SessionSpans` give the time spans of a session: model, tool and request, folded from the event log. The route is `GET /v1/sessions/{id}/spans?after=<seq>`. The CLI command is `session spans <id> [--after N]`. A span of a request ends at its `request.closed` event, which is the time of the answer. A span has no input, output, or text.
 - Changed (breaking): `cli.Visor` has `SessionSpans`. A custom `Options.Dial` must return a type with it. `Visor` and `Client` already have it.
