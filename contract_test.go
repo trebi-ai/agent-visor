@@ -88,10 +88,17 @@ func contractFixtures() []fixture {
 			{Seq: 41, Session: "ses_1", At: at, Type: EventTool, Tool: &Tool{ID: "t1", Name: "Bash", Input: `{"command":"ls"}`, Status: "done", ExitCode: &code}},
 			{Seq: 42, Session: "ses_1", At: at, Type: EventRequest, Request: &req},
 			{Seq: 43, Session: "ses_1", At: at, Type: EventRequestClosed, RequestID: "perm_1"},
-			{Seq: 44, Session: "ses_1", At: at, Type: EventResult, Turn: 1, Result: &Result{Subtype: "success", Text: "Done.", Usage: Usage{Input: 1200, Output: 300, Model: "sonnet"}}},
+			{Seq: 44, Session: "ses_1", At: at, Type: EventResult, Turn: 1, Result: &Result{
+				Subtype: "success", Text: "Done.", Usage: Usage{Input: 1200, Output: 300},
+				Models: []Usage{{Input: 1000, Output: 260, Model: "sonnet"}, {Input: 200, Output: 40, Model: "haiku"}},
+			}},
 			{Seq: 45, At: at, Type: EventRestarting, Data: json.RawMessage(`{"build":"v1.2.4"}`)},
 			{Seq: 46, Session: "ses_1", At: at, Type: EventLimits, Limits: &Limits{Windows: []LimitWindow{{Key: "five_hour", Below: 90}}}},
 			{Seq: 47, Session: "ses_1", At: at, Type: EventStatus, Background: &background},
+			{Seq: 48, Session: "ses_1", At: at, Type: EventUsage, Usage: &Usage{
+				Input: 200, Output: 40, CacheRead: 9000, CacheCreation: 700, CacheCreation5m: 200, CacheCreation1h: 400, Reasoning: 12,
+				Model: "haiku", MessageID: "msg_01", ParentToolUseID: "t2", CostUSD: 0.01,
+			}},
 		}},
 		{"hook_call", HookCall{
 			Harness: "claude", Session: "ses_1", At: at,

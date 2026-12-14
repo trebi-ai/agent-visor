@@ -54,3 +54,60 @@ func TestBackgroundRoundTrip(t *testing.T) {
 		t.Fatalf("no count became %d", *out.Background)
 	}
 }
+
+func TestUsageFieldsRoundTrip(t *testing.T) {
+	t.Parallel()
+	full := agentwire.Usage{}
+	rv := reflect.ValueOf(&full).Elem()
+	for i := range rv.NumField() {
+		f := rv.Field(i)
+		switch f.Kind() {
+		case reflect.Int64:
+			f.SetInt(int64(i + 1))
+		case reflect.Float64:
+			f.SetFloat(float64(i) + 0.5)
+		case reflect.String:
+			f.SetString(rv.Type().Field(i).Name + "-x")
+		default:
+			t.Fatalf("agentwire.Usage.%s has a kind that the test does not set: %s", rv.Type().Field(i).Name, f.Kind())
+		}
+	}
+	other := full
+	other.Model = "other-model"
+	for name, in := range map[string]agentwire.Event{
+		"usage":  {Type: agentwire.EventUsage, Usage: &full},
+		"result": {Type: agentwire.EventResult, Result: &agentwire.Result{Usage: full, Models: []agentwire.Usage{full, other}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			data, err := json.Marshal(wireEvent(in))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var back Event
+			if err := json.Unmarshal(data, &back); err != nil {
+				t.Fatal(err)
+			}
+			out, ok := back.Wire()
+			if !ok {
+				t.Fatal("not a wire event")
+			}
+			switch {
+			case in.Usage != nil && (out.Usage == nil || *out.Usage != *in.Usage):
+				t.Fatalf("usage: %+v, want %+v", out.Usage, in.Usage)
+			case in.Result != nil && (out.Result == nil || out.Result.Usage != in.Result.Usage || !reflect.DeepEqual(out.Result.Models, in.Result.Models)):
+				t.Fatalf("result: %+v, want %+v", out.Result, in.Result)
+			}
+		})
+	}
+	t.Run("names", func(t *testing.T) {
+		t.Parallel()
+		ours, theirs := reflect.TypeFor[Usage](), reflect.TypeFor[agentwire.Usage]()
+		for i := range theirs.NumField() {
+			name := theirs.Field(i).Name
+			if _, ok := ours.FieldByName(name); !ok {
+				t.Errorf("Usage has no field %s of agentwire.Usage", name)
+			}
+		}
+	})
+}

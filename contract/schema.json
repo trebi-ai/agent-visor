@@ -811,6 +811,12 @@
         "is_error": {
           "type": "boolean"
         },
+        "models": {
+          "items": {
+            "$ref": "#/$defs/Usage"
+          },
+          "type": "array"
+        },
         "subtype": {
           "type": "string"
         },
@@ -1230,6 +1236,12 @@
         "cache_creation": {
           "type": "integer"
         },
+        "cache_creation_1h": {
+          "type": "integer"
+        },
+        "cache_creation_5m": {
+          "type": "integer"
+        },
         "cache_read": {
           "type": "integer"
         },
@@ -1239,10 +1251,19 @@
         "input": {
           "type": "integer"
         },
+        "message_id": {
+          "type": "string"
+        },
         "model": {
           "type": "string"
         },
         "output": {
+          "type": "integer"
+        },
+        "parent_tool_use_id": {
+          "type": "string"
+        },
+        "reasoning": {
           "type": "integer"
         }
       },

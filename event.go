@@ -88,23 +88,39 @@ type Request struct {
 
 // Result ends a turn.
 type Result struct {
-	Subtype   string `json:"subtype,omitempty"`
-	IsError   bool   `json:"is_error,omitempty"`
-	Text      string `json:"text,omitempty"`
-	VendorID  string `json:"vendor_id,omitempty"`
-	Usage     Usage  `json:"usage"`
-	EndReason string `json:"end_reason,omitempty"`
-	Code      string `json:"code,omitempty"`
+	Subtype  string `json:"subtype,omitempty"`
+	IsError  bool   `json:"is_error,omitempty"`
+	Text     string `json:"text,omitempty"`
+	VendorID string `json:"vendor_id,omitempty"`
+	Usage    Usage  `json:"usage"`
+	// Models is the usage of the turn for each model, when the harness
+	// reports it. The items add up to Usage.
+	Models    []Usage `json:"models,omitempty"`
+	EndReason string  `json:"end_reason,omitempty"`
+	Code      string  `json:"code,omitempty"`
 }
 
-// Usage is the token and cost account of a turn, in vendor units.
+// Usage is the token and cost account of a model call, a turn, or a total,
+// in vendor units.
 type Usage struct {
-	Input         int64   `json:"input,omitempty"`
-	Output        int64   `json:"output,omitempty"`
-	CacheRead     int64   `json:"cache_read,omitempty"`
-	CacheCreation int64   `json:"cache_creation,omitempty"`
-	Model         string  `json:"model,omitempty"`
-	CostUSD       float64 `json:"cost_usd,omitempty"`
+	Input         int64 `json:"input,omitempty"`
+	Output        int64 `json:"output,omitempty"`
+	CacheRead     int64 `json:"cache_read,omitempty"`
+	CacheCreation int64 `json:"cache_creation,omitempty"`
+	// CacheCreation5m and CacheCreation1h split CacheCreation by cache
+	// lifetime. The rest has no known lifetime.
+	CacheCreation5m int64 `json:"cache_creation_5m,omitempty"`
+	CacheCreation1h int64 `json:"cache_creation_1h,omitempty"`
+	// Reasoning is the part of Output that the model used for reasoning.
+	Reasoning int64  `json:"reasoning,omitempty"`
+	Model     string `json:"model,omitempty"`
+	// MessageID names one model call. A later count of the same call
+	// replaces the earlier one.
+	MessageID string `json:"message_id,omitempty"`
+	// ParentToolUseID is the Tool.ID of the sub-agent tool call that made the
+	// model call. It is empty for the main agent.
+	ParentToolUseID string  `json:"parent_tool_use_id,omitempty"`
+	CostUSD         float64 `json:"cost_usd,omitempty"`
 }
 
 // EventStream gives the events after a sequence number: first the log, then
@@ -167,6 +183,9 @@ func wireEvent(e agentwire.Event) Event {
 	}
 	if r := e.Result; r != nil {
 		out.Result = &Result{Subtype: r.Subtype, IsError: r.IsError, Text: r.Text, VendorID: r.SessionID, Usage: usageOf(r.Usage), EndReason: r.EndReason, Code: r.Code}
+		for _, m := range r.Models {
+			out.Result.Models = append(out.Result.Models, usageOf(m))
+		}
 	}
 	if u := e.Usage; u != nil {
 		v := usageOf(*u)
@@ -180,7 +199,11 @@ func wireEvent(e agentwire.Event) Event {
 }
 
 func usageOf(u agentwire.Usage) Usage {
-	return Usage{Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheCreation: u.CacheCreation, Model: u.Model, CostUSD: u.CostUSD}
+	return Usage{
+		Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheCreation: u.CacheCreation,
+		CacheCreation5m: u.CacheCreation5m, CacheCreation1h: u.CacheCreation1h, Reasoning: u.Reasoning,
+		Model: u.Model, MessageID: u.MessageID, ParentToolUseID: u.ParentToolUseID, CostUSD: u.CostUSD,
+	}
 }
 
 // Wire converts the event back to an agent-wire event, so a product can feed
@@ -206,6 +229,9 @@ func (e Event) Wire() (agentwire.Event, bool) {
 	}
 	if r := e.Result; r != nil {
 		out.Result = &agentwire.Result{Subtype: r.Subtype, IsError: r.IsError, Text: r.Text, SessionID: r.VendorID, Usage: r.Usage.wire(), EndReason: r.EndReason, Code: r.Code}
+		for _, m := range r.Models {
+			out.Result.Models = append(out.Result.Models, m.wire())
+		}
 	}
 	if u := e.Usage; u != nil {
 		w := u.wire()
@@ -221,7 +247,11 @@ func (e Event) Wire() (agentwire.Event, bool) {
 }
 
 func (u Usage) wire() agentwire.Usage {
-	return agentwire.Usage{Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheCreation: u.CacheCreation, Model: u.Model, CostUSD: u.CostUSD}
+	return agentwire.Usage{
+		Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheCreation: u.CacheCreation,
+		CacheCreation5m: u.CacheCreation5m, CacheCreation1h: u.CacheCreation1h, Reasoning: u.Reasoning,
+		Model: u.Model, MessageID: u.MessageID, ParentToolUseID: u.ParentToolUseID, CostUSD: u.CostUSD,
+	}
 }
 
 func newEventStream(ctx context.Context) (*EventStream, context.Context) {
