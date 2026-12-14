@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/urfave/cli/v3"
 
@@ -49,6 +50,12 @@ func (a *app) sessionCommand() *cli.Command {
 			{Name: "show", Usage: "Show one session", ArgsUsage: id, Action: a.sessionShow},
 			{Name: "account", Usage: "Read the account and the plan limits of a session", ArgsUsage: id, Action: a.sessionAccount},
 			{Name: "usage", Usage: "Show the token totals of a session", ArgsUsage: id, Action: a.sessionUsage},
+			{
+				Name: "spans", Usage: "Show the time spans of a session", ArgsUsage: id, Action: a.sessionSpans,
+				Flags: []cli.Flag{
+					&cli.Uint64Flag{Name: "after", Usage: "only the spans closed after this seq"},
+				},
+			},
 			{
 				Name: "logs", Usage: "Print the events of a session", ArgsUsage: id, Action: a.sessionLogs,
 				Flags: []cli.Flag{
@@ -191,6 +198,19 @@ func (a *app) sessionUsage(ctx context.Context, cmd *cli.Command) error {
 			return err
 		}
 		return a.out(cmd).usage(u)
+	})
+}
+
+func (a *app) sessionSpans(ctx context.Context, cmd *cli.Command) error {
+	if err := args(cmd, 1, "<session-id>"); err != nil {
+		return err
+	}
+	return a.with(ctx, cmd, func(v Visor) error {
+		sp, err := v.SessionSpans(ctx, cmd.Args().First(), agentvisor.SpanFilter{After: cmd.Uint64("after")})
+		if err != nil {
+			return err
+		}
+		return a.out(cmd).spans(sp)
 	})
 }
 
@@ -365,6 +385,22 @@ func (p printer) usage(u agentvisor.SessionUsage) error {
 		row("tool", x.ParentToolUseID, x)
 	}
 	row("pending", "", u.Pending)
+	return t.Flush()
+}
+
+// spans prints the closed spans of a session, then the open spans.
+func (p printer) spans(sp agentvisor.SessionSpans) error {
+	if p.json {
+		return p.JSON(sp)
+	}
+	t := p.Table("SEQ", "START", "END", "TIME", "TYPE", "KIND", "TOOL", "STATUS")
+	for _, s := range sp.Spans {
+		t.Row(strconv.FormatUint(s.Seq, 10), stamp(s.Start), stamp(s.End), s.End.Sub(s.Start).Round(time.Millisecond).String(),
+			string(s.Type), cmp.Or(s.ToolKind, s.RequestKind), s.Tool, string(s.Status))
+	}
+	for _, s := range sp.Open {
+		t.Row("", stamp(s.Start), "", "", string(s.Type), cmp.Or(s.ToolKind, s.RequestKind), s.Tool, "open")
+	}
 	return t.Flush()
 }
 

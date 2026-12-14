@@ -31,9 +31,7 @@ type SessionUsage struct {
 
 // usageFold folds the events of one session into its totals.
 type usageFold struct {
-	out SessionUsage
-	// after is the log head of the last read.
-	after  uint64
+	out    SessionUsage
 	models map[string]Usage
 	// last is the last count of each model call. A result drops the calls
 	// of the main agent; the calls of sub-agents stay for Tools.
@@ -105,30 +103,40 @@ func (f *usageFold) snapshot() SessionUsage {
 	return out
 }
 
-// usageBook keeps a fold for each session that a client read.
-type usageBook struct {
+// foldBook keeps the folds of each session that a client read. One read of
+// the log feeds the usage and the spans.
+type foldBook struct {
 	st    *store.Store
 	mu    sync.Mutex
-	folds map[string]*usageFold
+	folds map[string]*sessionFolds
 }
 
-func newUsageBook(st *store.Store) *usageBook {
-	return &usageBook{st: st, folds: map[string]*usageFold{}}
+// sessionFolds is the folds of one session.
+type sessionFolds struct {
+	// after is the log head of the last read.
+	after uint64
+	usage *usageFold
+	spans *spanFold
 }
 
-// read folds the events of session id after the last read, up to head.
-func (b *usageBook) read(ctx context.Context, id, model string, head uint64) (SessionUsage, error) {
+func newFoldBook(st *store.Store) *foldBook {
+	return &foldBook{st: st, folds: map[string]*sessionFolds{}}
+}
+
+// read folds the events of session id after the last read, up to head, and
+// then calls use under the lock.
+func (b *foldBook) read(ctx context.Context, id, model string, head uint64, use func(u *usageFold, s *spanFold)) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	f, ok := b.folds[id]
 	if !ok {
-		f = newUsageFold(id)
+		f = &sessionFolds{usage: newUsageFold(id), spans: newSpanFold(id)}
 		b.folds[id] = f
 	}
 	for f.after < head {
 		rows, err := b.st.Events(ctx, f.after, head, []string{id}, replayPage)
 		if err != nil {
-			return SessionUsage{}, fmt.Errorf("read usage of session %s: %w", id, err)
+			return fmt.Errorf("fold the events of session %s: %w", id, err)
 		}
 		if len(rows) == 0 {
 			f.after = head
@@ -137,26 +145,27 @@ func (b *usageBook) read(ctx context.Context, id, model string, head uint64) (Se
 		for _, r := range rows {
 			var e Event
 			if err := json.Unmarshal(r.Data, &e); err != nil {
-				return SessionUsage{}, fmt.Errorf("read usage of session %s: decode event %d: %w", id, r.Seq, err)
+				return fmt.Errorf("fold the events of session %s: decode event %d: %w", id, r.Seq, err)
 			}
-			f.apply(e, model)
+			f.usage.apply(e, model)
+			f.spans.apply(e)
 			f.after = r.Seq
 		}
 	}
-	return f.snapshot(), nil
+	use(f.usage, f.spans)
+	return nil
 }
 
-func (b *usageBook) forget(id string) {
+func (b *foldBook) forget(id string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	delete(b.folds, id)
 }
 
-// SessionUsage gives the token totals of a session of any kind. A session
-// with no usage gives zero totals.
-func (v *Visor) SessionUsage(ctx context.Context, id string) (SessionUsage, error) {
+// readFolds folds the log of session id up to the head, and then calls use.
+func (v *Visor) readFolds(ctx context.Context, id string, use func(u *usageFold, s *spanFold)) error {
 	if v.isClosed() {
-		return SessionUsage{}, ErrClosed
+		return ErrClosed
 	}
 	v.mu.Lock()
 	rec, ok := v.sessions[id]
@@ -166,7 +175,15 @@ func (v *Visor) SessionUsage(ctx context.Context, id string) (SessionUsage, erro
 	}
 	v.mu.Unlock()
 	if !ok {
-		return SessionUsage{}, fmt.Errorf("%w: session %s", ErrNotFound, id)
+		return fmt.Errorf("%w: session %s", ErrNotFound, id)
 	}
-	return v.usage.read(ctx, id, model, v.events.head())
+	return v.folds.read(ctx, id, model, v.events.head(), use)
+}
+
+// SessionUsage gives the token totals of a session of any kind. A session
+// with no usage gives zero totals.
+func (v *Visor) SessionUsage(ctx context.Context, id string) (SessionUsage, error) {
+	var out SessionUsage
+	err := v.readFolds(ctx, id, func(u *usageFold, _ *spanFold) { out = u.snapshot() })
+	return out, err
 }

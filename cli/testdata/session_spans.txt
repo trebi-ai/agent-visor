@@ -1,0 +1,5 @@
+SEQ  START                 END                   TIME  TYPE     KIND        TOOL  STATUS
+42   2026-12-14T10:00:00Z  2026-12-14T10:00:02Z  2s    model    -           -     completed
+44   2026-12-14T10:00:02Z  2026-12-14T10:00:09Z  6.9s  tool     exec        Bash  failed
+47   2026-12-14T10:00:10Z  2026-12-14T10:00:25Z  15s   request  question    -     completed
+-    2026-12-14T10:00:20Z  -                     -     request  permission  Bash  open

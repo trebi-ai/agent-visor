@@ -87,8 +87,8 @@ func TestSessionUsageIncremental(t *testing.T) {
 	}
 	var stored []Event
 	read := func(id string) SessionUsage {
-		got, err := v.usage.read(ctx, id, "m0", v.events.head())
-		if err != nil {
+		var got SessionUsage
+		if err := v.folds.read(ctx, id, "m0", v.events.head(), func(u *usageFold, _ *spanFold) { got = u.snapshot() }); err != nil {
 			t.Fatal(err)
 		}
 		return got

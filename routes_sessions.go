@@ -1,6 +1,10 @@
 package agentvisor
 
-import "net/http"
+import (
+	"fmt"
+	"net/http"
+	"strconv"
+)
 
 func (s *Server) sessionRoutes() []route {
 	return []route{
@@ -9,6 +13,7 @@ func (s *Server) sessionRoutes() []route {
 		{"GET /v1/sessions/{id}", s.getSession},
 		{"GET /v1/sessions/{id}/account", s.sessionAccount},
 		{"GET /v1/sessions/{id}/usage", s.sessionUsage},
+		{"GET /v1/sessions/{id}/spans", s.sessionSpans},
 		{"DELETE /v1/sessions/{id}", s.stopSession},
 		{"POST /v1/sessions/{id}/send", s.sendSession},
 		{"POST /v1/sessions/{id}/interrupt", s.interruptSession},
@@ -59,6 +64,20 @@ func (s *Server) sessionAccount(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) sessionUsage(w http.ResponseWriter, r *http.Request) {
 	out, err := s.v.SessionUsage(r.Context(), r.PathValue("id"))
+	s.reply(w, http.StatusOK, out, err)
+}
+
+func (s *Server) sessionSpans(w http.ResponseWriter, r *http.Request) {
+	var f SpanFilter
+	if q := r.URL.Query().Get("after"); q != "" {
+		after, err := strconv.ParseUint(q, 10, 64)
+		if err != nil {
+			s.fail(w, r, fmt.Errorf("%w: after %q", ErrInvalid, q))
+			return
+		}
+		f.After = after
+	}
+	out, err := s.v.SessionSpans(r.Context(), r.PathValue("id"), f)
 	s.reply(w, http.StatusOK, out, err)
 }
 

@@ -214,6 +214,26 @@ func (f *fakeVisor) SessionUsage(_ context.Context, id string) (agentvisor.Sessi
 	}, nil
 }
 
+func (f *fakeVisor) SessionSpans(_ context.Context, id string, sf agentvisor.SpanFilter) (agentvisor.SessionSpans, error) {
+	if _, err := f.Session(context.Background(), id); err != nil {
+		return agentvisor.SessionSpans{}, err
+	}
+	at := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	sp := agentvisor.SessionSpans{Session: id, Seq: 48, Open: []agentvisor.Span{
+		{ID: id + ":request:perm_2", Type: agentvisor.SpanRequest, Start: at.Add(20 * time.Second), Turn: 2, Tool: "Bash", RequestKind: "permission"},
+	}}
+	for _, s := range []agentvisor.Span{
+		{ID: id + ":model:40", Type: agentvisor.SpanModel, Start: at, End: at.Add(2 * time.Second), Turn: 1, Status: agentvisor.SpanCompleted, Seq: 42},
+		{ID: id + ":tool:toolu_01", Type: agentvisor.SpanTool, Start: at.Add(2100 * time.Millisecond), End: at.Add(9 * time.Second), Turn: 1, Tool: "Bash", ToolKind: "exec", ToolID: "toolu_01", Status: agentvisor.SpanFailed, Seq: 44},
+		{ID: id + ":request:perm_1", Type: agentvisor.SpanRequest, Start: at.Add(10 * time.Second), End: at.Add(25 * time.Second), Turn: 1, RequestKind: "question", Status: agentvisor.SpanCompleted, Seq: 47},
+	} {
+		if s.Seq > sf.After {
+			sp.Spans = append(sp.Spans, s)
+		}
+	}
+	return sp, nil
+}
+
 func (f *fakeVisor) HarnessModels(context.Context, string) ([]agentvisor.Model, error) {
 	return []agentvisor.Model{
 		{ID: "opus", Name: "Opus", Default: true, Efforts: []string{"low", "medium", "high"}},
@@ -236,25 +256,27 @@ func (b *syncBuffer) String() string {
 func TestGolden(t *testing.T) {
 	t.Parallel()
 	for name, args := range map[string][]string{
-		"ls.txt":              {"ls"},
-		"ls.json":             {"--json", "ls"},
-		"ls_all.txt":          {"ls", "--all"},
-		"session_ls.txt":      {"session", "ls"},
-		"session_ls.json":     {"session", "ls", "--json"},
-		"session_ls_all.txt":  {"session", "ls", "--all"},
-		"session_show.txt":    {"session", "show", "ses_b"},
-		"workdir_ls.txt":      {"workdir", "ls"},
-		"project_show.txt":    {"project", "show", "prj_notes"},
-		"status.txt":          {"status"},
-		"harness_ls.txt":      {"harness", "ls"},
-		"harness_ls.json":     {"--json", "harness", "ls"},
-		"harness_show.txt":    {"harness", "show", "claude"},
-		"harness_models.txt":  {"harness", "models", "claude"},
-		"harness_account.txt": {"harness", "account", "claude"},
-		"session_account.txt": {"session", "account", "ses_b"},
-		"session_usage.txt":   {"session", "usage", "ses_b"},
-		"harness_login.txt":   {"harness", "login", "codex"},
-		"harness_files.txt":   {"harness", "files", "claude"},
+		"ls.txt":                  {"ls"},
+		"ls.json":                 {"--json", "ls"},
+		"ls_all.txt":              {"ls", "--all"},
+		"session_ls.txt":          {"session", "ls"},
+		"session_ls.json":         {"session", "ls", "--json"},
+		"session_ls_all.txt":      {"session", "ls", "--all"},
+		"session_show.txt":        {"session", "show", "ses_b"},
+		"workdir_ls.txt":          {"workdir", "ls"},
+		"project_show.txt":        {"project", "show", "prj_notes"},
+		"status.txt":              {"status"},
+		"harness_ls.txt":          {"harness", "ls"},
+		"harness_ls.json":         {"--json", "harness", "ls"},
+		"harness_show.txt":        {"harness", "show", "claude"},
+		"harness_models.txt":      {"harness", "models", "claude"},
+		"harness_account.txt":     {"harness", "account", "claude"},
+		"session_account.txt":     {"session", "account", "ses_b"},
+		"session_usage.txt":       {"session", "usage", "ses_b"},
+		"session_spans.txt":       {"session", "spans", "ses_b"},
+		"session_spans_after.txt": {"session", "spans", "ses_b", "--after", "44"},
+		"harness_login.txt":       {"harness", "login", "codex"},
+		"harness_files.txt":       {"harness", "files", "claude"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

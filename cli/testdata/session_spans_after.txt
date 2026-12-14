@@ -1,0 +1,3 @@
+SEQ  START                 END                   TIME  TYPE     KIND        TOOL  STATUS
+47   2026-12-14T10:00:10Z  2026-12-14T10:00:25Z  15s   request  question    -     completed
+-    2026-12-14T10:00:20Z  -                     -     request  permission  Bash  open

@@ -1,0 +1,50 @@
+{
+  "session": "ses_1",
+  "seq": 48,
+  "spans": [
+    {
+      "id": "ses_1:model:40",
+      "type": "model",
+      "start": "2026-10-30T12:00:00Z",
+      "end": "2026-10-30T12:00:02Z",
+      "turn": 1,
+      "status": "completed",
+      "seq": 42
+    },
+    {
+      "id": "ses_1:tool:t1",
+      "type": "tool",
+      "start": "2026-10-30T12:00:02Z",
+      "end": "2026-10-30T12:00:09Z",
+      "turn": 1,
+      "tool": "Bash",
+      "tool_kind": "exec",
+      "tool_id": "t1",
+      "status": "completed",
+      "seq": 44
+    },
+    {
+      "id": "ses_1:request:perm_1",
+      "type": "request",
+      "start": "2026-10-30T12:00:10Z",
+      "end": "2026-10-30T12:00:25Z",
+      "turn": 1,
+      "tool": "Bash",
+      "tool_id": "t2",
+      "status": "completed",
+      "request_kind": "permission",
+      "seq": 47
+    }
+  ],
+  "open": [
+    {
+      "id": "ses_1:tool:t2",
+      "type": "tool",
+      "start": "2026-10-30T12:00:25Z",
+      "turn": 1,
+      "tool": "Bash",
+      "tool_kind": "exec",
+      "tool_id": "t2"
+    }
+  ]
+}

@@ -7,6 +7,7 @@
   "GET /v1/sessions/{id}",
   "GET /v1/sessions/{id}/account",
   "GET /v1/sessions/{id}/usage",
+  "GET /v1/sessions/{id}/spans",
   "DELETE /v1/sessions/{id}",
   "POST /v1/sessions/{id}/send",
   "POST /v1/sessions/{id}/interrupt",

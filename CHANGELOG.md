@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.15.0 (unreleased)
+
+- Added: `Visor.SessionSpans` and `Client.SessionSpans` give the time spans of a session: model, tool and request, folded from the event log. The route is `GET /v1/sessions/{id}/spans?after=<seq>`. The CLI command is `session spans <id> [--after N]`. A span of a request ends at its `request.closed` event, which is the time of the answer. A span has no input, output, or text.
+- Changed (breaking): `cli.Visor` has `SessionSpans`. A custom `Options.Dial` must return a type with it. `Visor` and `Client` already have it.
+- The socket protocol stays `agent-visor/2`. A visor of an older build answers the new route with 404.
+
 ## v0.14.0 (2026-12-14)
 
 - Added: `Usage` carries `CacheCreation5m`, `CacheCreation1h`, `Reasoning`, `MessageID`, and `ParentToolUseID` from agent-wire. `Result.Models` carries the usage of a turn for each model. `Event.Wire` gives all of them back.

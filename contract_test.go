@@ -107,6 +107,15 @@ func contractFixtures() []fixture {
 			Tools:   []Usage{{Input: 200, Output: 40, CacheRead: 9000, CacheCreation: 700, CacheCreation5m: 200, CacheCreation1h: 400, Reasoning: 12, Model: "haiku", ParentToolUseID: "t2", CostUSD: 0.01}},
 			Pending: Usage{Input: 200, Output: 40, CacheRead: 9000, CacheCreation: 700, CacheCreation5m: 200, CacheCreation1h: 400, Reasoning: 12, Model: "haiku", CostUSD: 0.01},
 		}},
+		{"session_spans", SessionSpans{
+			Session: "ses_1", Seq: 48,
+			Spans: []Span{
+				{ID: "ses_1:model:40", Type: SpanModel, Start: at, End: at.Add(2 * time.Second), Turn: 1, Status: SpanCompleted, Seq: 42},
+				{ID: "ses_1:tool:t1", Type: SpanTool, Start: at.Add(2 * time.Second), End: at.Add(9 * time.Second), Turn: 1, Tool: "Bash", ToolKind: "exec", ToolID: "t1", Status: SpanCompleted, Seq: 44},
+				{ID: "ses_1:request:perm_1", Type: SpanRequest, Start: at.Add(10 * time.Second), End: at.Add(25 * time.Second), Turn: 1, Tool: "Bash", ToolID: "t2", RequestKind: "permission", Status: SpanCompleted, Seq: 47},
+			},
+			Open: []Span{{ID: "ses_1:tool:t2", Type: SpanTool, Start: at.Add(25 * time.Second), Turn: 1, Tool: "Bash", ToolKind: "exec", ToolID: "t2"}},
+		}},
 		{"hook_call", HookCall{
 			Harness: "claude", Session: "ses_1", At: at,
 			Payload: json.RawMessage(`{"session_id":"v-1","cwd":"/src/app","hook_event_name":"Stop","last_assistant_message":"Done."}`),

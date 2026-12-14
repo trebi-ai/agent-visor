@@ -81,6 +81,7 @@ type Visor interface {
 	HarnessAccount(ctx context.Context, name string) (agentvisor.Account, error)
 	SessionAccount(ctx context.Context, id string) (agentvisor.Account, error)
 	SessionUsage(ctx context.Context, id string) (agentvisor.SessionUsage, error)
+	SessionSpans(ctx context.Context, id string, f agentvisor.SpanFilter) (agentvisor.SessionSpans, error)
 	Close(ctx context.Context) error
 }
 

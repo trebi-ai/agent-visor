@@ -104,6 +104,17 @@ func (c *Client) SessionUsage(ctx context.Context, id string) (SessionUsage, err
 	return out, c.do(ctx, http.MethodGet, "/v1/sessions/"+url.PathEscape(id)+"/usage", nil, &out)
 }
 
+// SessionSpans reads the time spans of a session. A visor before this route
+// gives the error "status 404", not ErrNotFound.
+func (c *Client) SessionSpans(ctx context.Context, id string, f SpanFilter) (SessionSpans, error) {
+	var out SessionSpans
+	path := "/v1/sessions/" + url.PathEscape(id) + "/spans"
+	if f.After > 0 {
+		path += "?after=" + strconv.FormatUint(f.After, 10)
+	}
+	return out, c.do(ctx, http.MethodGet, path, nil, &out)
+}
+
 // Sessions lists the sessions that match f, oldest first.
 func (c *Client) Sessions(ctx context.Context, f Filter) ([]Session, error) {
 	var out []Session

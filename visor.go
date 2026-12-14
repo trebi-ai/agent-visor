@@ -98,7 +98,7 @@ type Visor struct {
 	log       *slog.Logger
 	st        *store.Store
 	events    *eventLog
-	usage     *usageBook
+	folds     *foldBook
 	workdirs  *workdir.Manager
 	wire      *agentwire.Runtime
 	harnesses *harness.Manager
@@ -183,7 +183,7 @@ func New(ctx context.Context, o Options) (*Visor, error) {
 		return nil, err
 	}
 	v := &Visor{
-		opts: o, log: o.Logger.With("source", "visor"), st: st, usage: newUsageBook(st), sessions: map[string]*record{}, backends: map[Kind]Backend{},
+		opts: o, log: o.Logger.With("source", "visor"), st: st, folds: newFoldBook(st), sessions: map[string]*record{}, backends: map[Kind]Backend{},
 		quit: make(chan struct{}), restartCh: make(chan struct{}),
 	}
 	v.ctx, v.cancel = context.WithCancel(context.WithoutCancel(ctx))
@@ -1147,7 +1147,7 @@ func (v *Visor) forget(ctx context.Context, id string) {
 	if err := newSpecFile(v.opts.Home, id).remove(); err != nil {
 		v.log.Warn("forget session files", "session_id", id, "err", err)
 	}
-	v.usage.forget(id)
+	v.folds.forget(id)
 }
 
 // claim moves the session to running while h is its handle. When h is not
