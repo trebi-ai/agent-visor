@@ -2,6 +2,7 @@ package hooks
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"flag"
 	"os"
@@ -9,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	agentwire "github.com/trebi-ai/agent-wire"
 )
 
 //nolint:gochecknoglobals // a test flag
@@ -239,6 +242,253 @@ func TestNamesFromAgentWire(t *testing.T) {
 	if _, err := lookup("opencode"); !errors.Is(err, ErrUnsupported) {
 		t.Fatalf("lookup: %v", err)
 	}
+}
+
+func TestInstallChosenEvents(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		harness, config, src string
+		after                State
+	}{
+		{"claude", "settings.json", "claude/settings.json", StateInstalled},
+		{"codex", "hooks.json", "codex/hooks.json", StateUntrusted},
+	} {
+		t.Run(tc.harness, func(t *testing.T) {
+			t.Parallel()
+			dir := home(t, map[string]string{tc.config: tc.src})
+			visor := newTestInstaller(t, "visor")
+			if err := visor.Install(tc.harness, dir); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, tc.config)
+			before, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			client, err := NewInstaller("client", []string{testExe, "client", "hook"}, WithEvents(agentwire.HookSessionStart))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := client.Install(tc.harness, dir); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := eventsWithTag(t, cfg, "client"); !slices.Equal(got, []string{agentwire.HookSessionStart}) {
+				t.Fatalf("client events: %v", got)
+			}
+			if st, err := client.Status(tc.harness, dir); err != nil || st != tc.after {
+				t.Fatalf("client status: %s %v", st, err)
+			}
+			if st, err := visor.Status(tc.harness, dir); err != nil || st == StateMissing || st == StateOutdated {
+				t.Fatalf("visor status: %s %v", st, err)
+			}
+			if err := client.Remove(tc.harness, dir); err != nil {
+				t.Fatal(err)
+			}
+			after, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(after, before) {
+				t.Fatalf("other entries changed:\n%s", after)
+			}
+		})
+	}
+}
+
+func TestInstallShrinkSet(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		harness, config, src string
+	}{
+		{"claude", "settings.json", "claude/settings.json"},
+		{"codex", "hooks.json", "codex/hooks.json"},
+	} {
+		t.Run(tc.harness, func(t *testing.T) {
+			t.Parallel()
+			mk := func(events ...string) *Installer {
+				i, err := NewInstaller("client", []string{testExe, "client", "hook"}, WithEvents(events...))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return i
+			}
+			dir := home(t, map[string]string{tc.config: tc.src})
+			if err := newTestInstaller(t, "visor").Install(tc.harness, dir); err != nil {
+				t.Fatal(err)
+			}
+			if err := mk(agentwire.HookSessionStart, agentwire.HookUserPromptSubmit).Install(tc.harness, dir); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, tc.config)
+			cfg, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := eventsWithTag(t, cfg, "client"); !slices.Equal(got, []string{agentwire.HookSessionStart, agentwire.HookUserPromptSubmit}) {
+				t.Fatalf("two events: %v", got)
+			}
+			if err := mk(agentwire.HookSessionStart).Install(tc.harness, dir); err != nil {
+				t.Fatal(err)
+			}
+			shrunk, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := eventsWithTag(t, shrunk, "client"); !slices.Equal(got, []string{agentwire.HookSessionStart}) {
+				t.Fatalf("after shrink: %v", got)
+			}
+			freshDir := home(t, map[string]string{tc.config: tc.src})
+			if err := newTestInstaller(t, "visor").Install(tc.harness, freshDir); err != nil {
+				t.Fatal(err)
+			}
+			if err := mk(agentwire.HookSessionStart).Install(tc.harness, freshDir); err != nil {
+				t.Fatal(err)
+			}
+			fresh, err := os.ReadFile(filepath.Join(freshDir, tc.config))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(shrunk, fresh) {
+				t.Fatalf("shrunk file differs from a fresh subset install:\n%s", shrunk)
+			}
+		})
+	}
+}
+
+func TestStatusChosenEvents(t *testing.T) {
+	t.Parallel()
+	t.Run("claude", func(t *testing.T) {
+		t.Parallel()
+		dir := home(t, map[string]string{"settings.json": "claude/settings.json"})
+		subset, err := NewInstaller("client", []string{testExe, "client", "hook"}, WithEvents(agentwire.HookSessionStart))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st, err := subset.Status("claude", dir); err != nil || st != StateMissing {
+			t.Fatalf("missing: %s %v", st, err)
+		}
+		if err := subset.Install("claude", dir); err != nil {
+			t.Fatal(err)
+		}
+		if st, err := subset.Status("claude", dir); err != nil || st != StateInstalled {
+			t.Fatalf("installed: %s %v", st, err)
+		}
+		path := filepath.Join(dir, "settings.json")
+		cfg, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		old := bytes.ReplaceAll(cfg, []byte(markerPrefix+"1:client;"), []byte(markerPrefix+"0:client;"))
+		if err := os.WriteFile(path, old, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if st, err := subset.Status("claude", dir); err != nil || st != StateOutdated {
+			t.Fatalf("outdated: %s %v", st, err)
+		}
+		fullDir := home(t, map[string]string{"settings.json": "claude/settings.json"})
+		full, err := NewInstaller("client", []string{testExe, "client", "hook"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := full.Install("claude", fullDir); err != nil {
+			t.Fatal(err)
+		}
+		if st, err := subset.Status("claude", fullDir); err != nil || st != StateInstalled {
+			t.Fatalf("chosen events only: %s %v", st, err)
+		}
+	})
+
+	t.Run("codex", func(t *testing.T) {
+		t.Parallel()
+		dir := home(t, map[string]string{"hooks.json": "codex/hooks.json"})
+		subset, err := NewInstaller("client", []string{testExe, "client", "hook"}, WithEvents(agentwire.HookSessionStart))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := subset.Install("codex", dir); err != nil {
+			t.Fatal(err)
+		}
+		if st, err := subset.Status("codex", dir); err != nil || st != StateUntrusted {
+			t.Fatalf("untrusted: %s %v", st, err)
+		}
+		writeTrust := func(event string) {
+			t.Helper()
+			trust := "\n[hooks.state.\"/Users/ada/.codex/hooks.json:" + event + ":1:0\"]\nenabled = true\ntrusted_hash = \"sha256:1111\"\n"
+			if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(trust), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		writeTrust("SessionStart")
+		if st, err := subset.Status("codex", dir); err != nil || st != StateUntrusted {
+			t.Fatalf("camel trust key: %s %v", st, err)
+		}
+		writeTrust("session_start")
+		if st, err := subset.Status("codex", dir); err != nil || st != StateInstalled {
+			t.Fatalf("snake trust key: %s %v", st, err)
+		}
+		path := filepath.Join(dir, "hooks.json")
+		cfg, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		old := bytes.ReplaceAll(cfg, []byte(markerPrefix+"1:client;"), []byte(markerPrefix+"0:client;"))
+		if err := os.WriteFile(path, old, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if st, err := subset.Status("codex", dir); err != nil || st != StateOutdated {
+			t.Fatalf("outdated: %s %v", st, err)
+		}
+	})
+}
+
+func TestUnknownEvent(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		harness, event string
+	}{
+		{"claude", "Nope"},
+		{"codex", agentwire.HookPostToolUse},
+	} {
+		i, err := NewInstaller("client", []string{testExe, "client", "hook"}, WithEvents(tc.event))
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := home(t, map[string]string{"settings.json": "claude/settings.json", "hooks.json": "codex/hooks.json"})
+		if err := i.Install(tc.harness, dir); !errors.Is(err, ErrUnsupported) ||
+			!strings.Contains(err.Error(), tc.harness) || !strings.Contains(err.Error(), tc.event) {
+			t.Errorf("install %s %s: %v", tc.harness, tc.event, err)
+		}
+		if _, err := i.Status(tc.harness, dir); !errors.Is(err, ErrUnsupported) ||
+			!strings.Contains(err.Error(), tc.harness) || !strings.Contains(err.Error(), tc.event) {
+			t.Errorf("status %s %s: %v", tc.harness, tc.event, err)
+		}
+	}
+}
+
+// eventsWithTag lists the hook events whose config holds an entry of tag.
+func eventsWithTag(t *testing.T, cfg []byte, tag string) []string {
+	t.Helper()
+	var root map[string]json.RawMessage
+	if err := json.Unmarshal(cfg, &root); err != nil {
+		t.Fatal(err)
+	}
+	var hooks map[string]json.RawMessage
+	if err := json.Unmarshal(root["hooks"], &hooks); err != nil {
+		t.Fatal(err)
+	}
+	needle := markerPrefix + "1:" + tag + ";"
+	var out []string
+	for name, raw := range hooks {
+		if strings.Contains(string(raw), needle) {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 func newTestInstaller(t *testing.T, tag string) *Installer {

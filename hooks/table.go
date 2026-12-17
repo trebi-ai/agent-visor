@@ -27,14 +27,16 @@ type handlerRef struct {
 }
 
 // install puts the group of the visor in each event. An old group of the
-// visor is replaced in place, so a second install keeps the positions.
+// visor is replaced in place, so a second install keeps the positions. The
+// entries of the visor in events outside the chosen set go away.
 func (t table) install(m marker, cfg []byte, cmd string) ([]byte, error) {
 	root, hooks, err := t.read(cfg)
 	if err != nil {
 		return nil, err
 	}
+	kept := object{}
 	seen := map[string]bool{}
-	for i, mem := range hooks {
+	for _, mem := range hooks {
 		e, want := t.wants(mem.Key)
 		groups, err := groupsOf(mem.Value)
 		if err != nil {
@@ -47,9 +49,14 @@ func (t table) install(m marker, cfg []byte, cmd string) ([]byte, error) {
 				return nil, err
 			}
 		}
-		if hooks[i].Value, err = replaceOurs(m, groups, mine); err != nil {
+		v, err := replaceOurs(m, groups, mine)
+		if err != nil {
 			return nil, err
 		}
+		if string(v) == "[]" && len(groups) > 0 {
+			continue
+		}
+		kept = append(kept, member{mem.Key, v})
 	}
 	for _, e := range t.events {
 		if seen[e.Name] {
@@ -59,9 +66,9 @@ func (t table) install(m marker, cfg []byte, cmd string) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		hooks = append(hooks, member{e.Name, json.RawMessage("[" + string(g) + "]")})
+		kept = append(kept, member{e.Name, json.RawMessage("[" + string(g) + "]")})
 	}
-	return t.write(root, hooks)
+	return t.write(root, kept)
 }
 
 // remove takes out only the handlers of the visor. An event with no groups
@@ -117,20 +124,25 @@ func (t table) places(m marker, cfg []byte) (map[string]place, error) {
 	return out, nil
 }
 
-// state compares the places with the events of the table.
+// state compares the places with the events of the table. It ignores places
+// outside the events of the table.
 func (t table) state(p map[string]place) (installed, outdated bool) {
-	if len(p) == 0 {
+	present := 0
+	for _, e := range t.events {
+		pl, ok := p[e.Name]
+		if !ok {
+			continue
+		}
+		present++
+		if pl.version != Version {
+			return true, true
+		}
+	}
+	if present == 0 {
 		return false, false
 	}
-	for _, e := range t.events {
-		if pl, ok := p[e.Name]; !ok || pl.version != Version {
-			return true, true
-		}
-	}
-	for name := range p {
-		if _, ok := t.wants(name); !ok {
-			return true, true
-		}
+	if present < len(t.events) {
+		return true, true
 	}
 	return true, false
 }

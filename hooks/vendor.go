@@ -44,12 +44,37 @@ func ConfigPath(harness, dir string) (string, error) {
 	return filepath.Join(dir, v.Config), nil
 }
 
-// lookup gives the vendor of a harness. Codex runs a new hook only after the
-// user trusts it in Codex. The visor never writes that trust.
-func lookup(harness string) (vendor, error) {
+// lookup gives the vendor of a harness. When events is not nil, the table
+// keeps only the recipe events with those names, in recipe order. Codex runs a
+// new hook only after the user trusts it in Codex. The visor never writes that
+// trust.
+func lookup(harness string, events ...string) (vendor, error) {
 	r, ok := agentwire.Hooks(agentwire.Harness(harness))
 	if !ok {
 		return vendor{}, fmt.Errorf("%w: harness %q", ErrUnsupported, harness)
 	}
-	return vendor{HookRecipe: r, table: table{events: r.Events, timeout: hookTimeout}}, nil
+	filtered := r.Events
+	if events != nil {
+		names := make(map[string]bool, len(events))
+		for _, name := range events {
+			known := false
+			for _, e := range r.Events {
+				if e.Name == name {
+					known = true
+					break
+				}
+			}
+			if !known {
+				return vendor{}, fmt.Errorf("%w: harness %q event %q", ErrUnsupported, harness, name)
+			}
+			names[name] = true
+		}
+		filtered = make([]agentwire.HookEvent, 0, len(events))
+		for _, e := range r.Events {
+			if names[e.Name] {
+				filtered = append(filtered, e)
+			}
+		}
+	}
+	return vendor{HookRecipe: r, table: table{events: filtered, timeout: hookTimeout}}, nil
 }

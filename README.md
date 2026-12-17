@@ -53,6 +53,19 @@ The live test runs a script in a new Orca terminal and touches only that termina
 ORCA_LIVE_DIR=$HOME/src/app go test -tags live -run TestLive ./backend/orca/
 ```
 
+## Install a subset of events
+
+`hooks.NewInstaller` takes options. `hooks.WithEvents` chooses the hook events to install; the names are the agent-wire hook event names. An event that the harness recipe does not have gives `hooks.ErrUnsupported`, with the harness and the event in the message. `Install` removes the entries of the tag from events outside the set, and `Status` compares only the chosen events.
+
+```go
+inst, err := hooks.NewInstaller("client", []string{"/usr/local/bin/client", "hooks"},
+	hooks.WithEvents(agentwire.HookSessionStart, agentwire.HookUserPromptSubmit))
+if err != nil {
+	return err
+}
+err = inst.Install("claude", claudeHome)
+```
+
 ## CLI
 
 `agent-visor` runs the visor and drives it. The default home is `~/.agent-visor`; `AGENT_VISOR_HOME` and `--home` change it. The socket is `<home>/visor.sock` unless `--socket` gives another path. `--json` prints JSON.

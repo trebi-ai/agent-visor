@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.16.0 (2026-12-17)
+
+- Added: `hooks.Option` and `hooks.WithEvents(names ...string)`. `hooks.NewInstaller` takes options, so a client can install a chosen subset of the hook events of a harness with its own tag. `Install` removes the entries of that tag from events outside the set, and `Status` compares only the chosen events. An event that the harness recipe does not have gives `ErrUnsupported`, with the harness and the event in the message. The socket protocol stays `agent-visor/2`. The hook command shape stays at version 1.
+
 ## v0.15.0 (2026-12-14)
 
 - Added: `Visor.SessionSpans` and `Client.SessionSpans` give the time spans of a session: model, tool and request, folded from the event log. The route is `GET /v1/sessions/{id}/spans?after=<seq>`. The CLI command is `session spans <id> [--after N]`. A span of a request ends at its `request.closed` event, which is the time of the answer. A span has no input, output, or text.

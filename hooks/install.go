@@ -21,6 +21,19 @@ type State string
 type Installer struct {
 	argv []string
 	mark marker
+	// events is the chosen hook event set. Nil installs every event of the
+	// harness recipe.
+	events []string
+}
+
+// Option changes the installer in NewInstaller.
+type Option func(*Installer)
+
+// WithEvents chooses the hook events to install. The names are agent-wire
+// hook event names, such as agentwire.HookSessionStart. An event that the
+// harness recipe does not have is ErrUnsupported.
+func WithEvents(names ...string) Option {
+	return func(i *Installer) { i.events = append([]string{}, names...) }
 }
 
 // marker starts each command that one visor installs. The tag tells two
@@ -48,11 +61,15 @@ var ErrCommand = errors.New("hooks: bad hook command")
 
 // NewInstaller takes the hook command before the harness name, with an
 // absolute program path first, and a tag that names the visor.
-func NewInstaller(tag string, argv []string) (*Installer, error) {
+func NewInstaller(tag string, argv []string, opts ...Option) (*Installer, error) {
 	if len(argv) == 0 || !filepath.IsAbs(argv[0]) {
 		return nil, fmt.Errorf("%w: %q needs an absolute program path", ErrCommand, argv)
 	}
-	return &Installer{argv: append([]string(nil), argv...), mark: marker{tag: cleanTag(tag)}}, nil
+	i := &Installer{argv: append([]string(nil), argv...), mark: marker{tag: cleanTag(tag)}}
+	for _, o := range opts {
+		o(i)
+	}
+	return i, nil
 }
 
 // Command is the hook command line for a harness. It reads stdin and does
@@ -69,7 +86,7 @@ func (i *Installer) Command(harness string) string {
 // Install adds or updates the hook entries of the harness in the vendor
 // home dir.
 func (i *Installer) Install(harness, dir string) error {
-	v, err := lookup(harness)
+	v, err := i.lookup(harness)
 	if err != nil {
 		return err
 	}
@@ -78,7 +95,7 @@ func (i *Installer) Install(harness, dir string) error {
 
 // Remove takes out only the hook entries of this visor.
 func (i *Installer) Remove(harness, dir string) error {
-	v, err := lookup(harness)
+	v, err := i.lookup(harness)
 	if err != nil {
 		return err
 	}
@@ -91,7 +108,7 @@ func (i *Installer) Remove(harness, dir string) error {
 
 // Status gives the hook state of the harness in the vendor home dir.
 func (i *Installer) Status(harness, dir string) (State, error) {
-	v, err := lookup(harness)
+	v, err := i.lookup(harness)
 	if err != nil {
 		return "", err
 	}
@@ -109,6 +126,13 @@ func (i *Installer) Status(harness, dir string) (State, error) {
 	return i.state(v, cfg, trust), nil
 }
 
+func (i *Installer) lookup(harness string) (vendor, error) {
+	if i.events == nil {
+		return lookup(harness)
+	}
+	return lookup(harness, i.events...)
+}
+
 func (i *Installer) install(v vendor, harness string, cfg []byte) ([]byte, error) {
 	return v.table.install(i.mark, cfg, i.Command(harness))
 }
@@ -124,8 +148,16 @@ func (i *Installer) state(v vendor, cfg, trust []byte) State {
 		return StateMissing
 	case outdated:
 		return StateOutdated
-	case v.Trust != "" && !v.trusted(p, trust):
-		return StateUntrusted
+	case v.Trust != "":
+		chosen := make(map[string]place, len(v.table.events))
+		for _, e := range v.table.events {
+			if pl, ok := p[e.Name]; ok {
+				chosen[e.Name] = pl
+			}
+		}
+		if !v.trusted(chosen, trust) {
+			return StateUntrusted
+		}
 	}
 	return StateInstalled
 }
