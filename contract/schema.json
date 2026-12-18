@@ -129,6 +129,13 @@
         "session": {
           "type": "string"
         },
+        "source": {
+          "type": "string"
+        },
+        "start": {
+          "format": "date-time",
+          "type": "string"
+        },
         "state": {
           "type": "string"
         },

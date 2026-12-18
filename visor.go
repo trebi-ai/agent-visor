@@ -140,6 +140,8 @@ type record struct {
 	// own means that the session env has a login token, so the session has
 	// an account of its own. It is set before the record is shared.
 	own bool
+	// importMu runs one transcript import at a time for the session.
+	importMu sync.Mutex
 }
 
 // Protocol is the socket protocol version.
@@ -1146,6 +1148,9 @@ func (v *Visor) forget(ctx context.Context, id string) {
 	}
 	if err := newSpecFile(v.opts.Home, id).remove(); err != nil {
 		v.log.Warn("forget session files", "session_id", id, "err", err)
+	}
+	if err := v.st.Delete(ctx, store.KindTranscript, id); err != nil {
+		v.log.Warn("forget session transcript", "session_id", id, "err", err)
 	}
 	v.folds.forget(id)
 }

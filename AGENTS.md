@@ -28,7 +28,7 @@ Three layers. Keep each fact in its layer.
 |---|---|---|
 | Product | Its own objects and their state, task policy, concurrency caps, idle and duration limits, the UI, secrets resolution | Agent processes, vendor protocols, harness installs |
 | agent-visor | Projects, workdirs, live sessions of all kinds, the event log with sequence numbers, open permissions and questions, attach streams, handover, hooks intake, harness inventory, installs, updates, login, auth mode, models | Vendor protocol details, product policy |
-| agent-wire | Vendor knowledge with no state: protocols, launch flags, detect, version floors, auth probes, install recipes, login recipes, model tables, screen classifiers (`agent-wire/tui`) | Files on disk, schedules, policy |
+| agent-wire | Vendor knowledge with no state: protocols, launch flags, detect, version floors, auth probes, install recipes, login recipes, model tables, screen classifiers (`agent-wire/tui`), stored vendor session formats (read with no state) | State files on disk, schedules, policy |
 
 - Vendor knowledge goes into agent-wire first, then agent-visor uses it. Do not add a vendor flag, a screen pattern, or a model table here.
 - agent-visor is product neutral. Do not put a product name, a product env var, or product policy in the code. A product sends what it needs as `Options.Env`, `StartSpec.Env`, and labels.

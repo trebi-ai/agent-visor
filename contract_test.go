@@ -99,6 +99,10 @@ func contractFixtures() []fixture {
 				Input: 200, Output: 40, CacheRead: 9000, CacheCreation: 700, CacheCreation5m: 200, CacheCreation1h: 400, Reasoning: 12,
 				Model: "haiku", MessageID: "msg_01", ParentToolUseID: "t2", CostUSD: 0.01,
 			}},
+			{Seq: 49, Session: "ses_1", At: at.Add(12 * time.Second), Start: at.Add(10 * time.Second), Source: SourceTranscript, Type: EventTool,
+				Tool: &Tool{ID: "t3", Name: "Bash", Kind: "exec", Status: "completed", ExitCode: &code}},
+			{Seq: 50, Session: "ses_1", At: at.Add(14 * time.Second), Start: at.Add(12 * time.Second), Source: SourceTranscript, Type: EventUsage,
+				Usage: &Usage{Input: 300, Output: 30, Model: "haiku", MessageID: "msg_02"}},
 		}},
 		{"session_usage", SessionUsage{
 			Session: "ses_1", Seq: 48,

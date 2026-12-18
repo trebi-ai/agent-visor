@@ -1,0 +1,6 @@
+{
+  "vendor": "codex",
+  "version": "0.177.4",
+  "recorded_at": "2026-12-17T10:00:00.000Z",
+  "scrub": "all text is <text>, all ids are made up, base_instructions and world_state are short fake values, cwd values are fake"
+}

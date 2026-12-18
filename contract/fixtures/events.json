@@ -123,5 +123,34 @@
       "parent_tool_use_id": "t2",
       "cost_usd": 0.01
     }
+  },
+  {
+    "seq": 49,
+    "session": "ses_1",
+    "at": "2026-10-30T12:00:12Z",
+    "start": "2026-10-30T12:00:10Z",
+    "type": "tool",
+    "source": "transcript",
+    "tool": {
+      "id": "t3",
+      "name": "Bash",
+      "kind": "exec",
+      "status": "completed",
+      "exit_code": 0
+    }
+  },
+  {
+    "seq": 50,
+    "session": "ses_1",
+    "at": "2026-10-30T12:00:14Z",
+    "start": "2026-10-30T12:00:12Z",
+    "type": "usage",
+    "source": "transcript",
+    "usage": {
+      "input": 300,
+      "output": 30,
+      "model": "haiku",
+      "message_id": "msg_02"
+    }
   }
 ]

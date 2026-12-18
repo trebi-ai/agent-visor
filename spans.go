@@ -81,14 +81,20 @@ type spanFold struct {
 	model string
 	// said is the At of the last model message of the open model span.
 	said time.Time
+	// done is the IDs of the spans that the fold has already closed.
+	done map[string]bool
 }
 
 func newSpanFold(session string) *spanFold {
-	return &spanFold{session: session}
+	return &spanFold{session: session, done: map[string]bool{}}
 }
 
 func (f *spanFold) apply(e Event) {
 	f.seq = max(f.seq, e.Seq)
+	if e.Source == SourceTranscript {
+		f.imported(e)
+		return
+	}
 	switch e.Type {
 	case EventUser:
 		if e.Input {
@@ -117,6 +123,46 @@ func (f *spanFold) apply(e Event) {
 		if e.State == StateExited {
 			f.endAll(e)
 		}
+	}
+}
+
+// imported adds the closed span of an imported transcript event. These
+// events never open or close a live span.
+func (f *spanFold) imported(e Event) {
+	if e.Start.IsZero() {
+		return
+	}
+	switch e.Type {
+	case EventTool:
+		t := e.Tool
+		if t == nil || t.ID == "" {
+			return
+		}
+		status := SpanStatus(t.Status)
+		if status != SpanCompleted && status != SpanFailed && status != SpanCancelled {
+			return
+		}
+		id := f.id(SpanTool, t.ID)
+		if f.done[id] {
+			return
+		}
+		f.done[id] = true
+		f.closed = append(f.closed, Span{
+			ID: id, Type: SpanTool, Start: e.Start, End: e.At, Turn: e.Turn,
+			Tool: t.Name, ToolKind: t.Kind, ToolID: t.ID, Status: status, Seq: e.Seq,
+		})
+	case EventUsage:
+		if e.Usage == nil || e.Usage.MessageID == "" {
+			return
+		}
+		id := f.id(SpanModel, e.Usage.MessageID)
+		if f.done[id] {
+			return
+		}
+		f.done[id] = true
+		f.closed = append(f.closed, Span{
+			ID: id, Type: SpanModel, Start: e.Start, End: e.At, Turn: e.Turn, Status: SpanCompleted, Seq: e.Seq,
+		})
 	}
 }
 
@@ -161,6 +207,9 @@ func (f *spanFold) endModel(e Event) {
 		return
 	}
 	i := f.find(f.model)
+	if i >= 0 {
+		f.done[f.model] = true
+	}
 	f.model = ""
 	if f.said.IsZero() {
 		f.open = slices.Delete(f.open, i, i+1)
@@ -186,6 +235,7 @@ func (f *spanFold) end(id string, e Event, status SpanStatus) bool {
 	}
 	f.open = slices.Delete(f.open, i, i+1)
 	f.closed = append(f.closed, s)
+	f.done[id] = true
 	if id == f.model {
 		f.model = ""
 	}
@@ -197,6 +247,7 @@ func (f *spanFold) endAll(e Event) {
 	for _, s := range f.open {
 		s.End, s.Status, s.Seq = e.At, SpanFailed, e.Seq
 		f.closed = append(f.closed, s)
+		f.done[s.ID] = true
 	}
 	f.open, f.model = nil, ""
 }

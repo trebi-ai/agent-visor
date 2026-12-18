@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.17.0 (2026-12-17)
+
+- Added: usage and time spans of observed sessions from their transcript. When a stop or session end hook arrives, and when a client asks for usage or spans, the visor imports the model and tool calls from the stored vendor transcript through agent-wire, with their real start and end times. Imported events are deduplicated and never open or close live spans.
+- Added: `Event.Start` and `Event.Source` (`SourceTranscript`). The socket protocol stays `agent-visor/2`: the fields are additive.
+- Requires agent-wire v0.24.0.
+
 ## v0.16.0 (2026-12-17)
 
 - Added: `hooks.Option` and `hooks.WithEvents(names ...string)`. `hooks.NewInstaller` takes options, so a client can install a chosen subset of the hook events of a harness with its own tag. `Install` removes the entries of that tag from events outside the set, and `Status` compares only the chosen events. An event that the harness recipe does not have gives `ErrUnsupported`, with the harness and the event in the message. The socket protocol stays `agent-visor/2`. The hook command shape stays at version 1.

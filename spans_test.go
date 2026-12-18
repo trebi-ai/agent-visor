@@ -224,6 +224,53 @@ func TestClientSessionSpans(t *testing.T) {
 	}
 }
 
+func TestImportedEventsLeaveLiveRulesSpans(t *testing.T) {
+	t.Parallel()
+	t0 := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+	at := func(ms int) time.Time { return t0.Add(time.Duration(ms) * time.Millisecond) }
+	// A driven sequence with no Source keeps the live rules, even with Start.
+	f := newSpanFold("s1")
+	for _, e := range []Event{
+		{At: at(0), Start: at(0), Type: EventUser, Input: true},
+		{At: at(1000), Start: at(0), Type: EventAssistant, Text: "run"},
+		{At: at(2000), Start: at(0), Type: EventTool, Tool: &Tool{ID: "a", Name: "Bash", Kind: "exec", Status: toolStarted}},
+		{At: at(4000), Start: at(0), Type: EventTool, Tool: &Tool{ID: "a", Name: "Bash", Kind: "exec", Status: string(SpanCompleted)}},
+		{At: at(4500), Type: EventAssistant, Text: "done"},
+		{At: at(5000), Type: EventResult, Result: &Result{}},
+	} {
+		f.seq++
+		e.Seq = f.seq
+		f.apply(e)
+	}
+	want := SessionSpans{Session: "s1", Seq: 6, Spans: []Span{
+		{ID: "s1:model:1", Type: SpanModel, Start: at(0), End: at(1000), Status: SpanCompleted, Seq: 3},
+		{ID: "s1:tool:a", Type: SpanTool, Start: at(2000), End: at(4000), Tool: "Bash", ToolKind: "exec", ToolID: "a", Status: SpanCompleted, Seq: 4},
+		{ID: "s1:model:4", Type: SpanModel, Start: at(4000), End: at(4500), Status: SpanCompleted, Seq: 6},
+	}}
+	if got := f.since(0); !reflect.DeepEqual(got, want) {
+		t.Fatalf("driven spans = %+v, want %+v", got, want)
+	}
+	// An imported event never opens or closes a live span.
+	f = newSpanFold("s1")
+	f.apply(Event{Seq: 1, At: at(0), Type: EventTool, Tool: &Tool{ID: "a", Name: "Bash", Kind: "exec", Status: toolStarted}})
+	f.apply(Event{Seq: 2, At: at(1000), Start: at(500), Source: SourceTranscript, Type: EventTool,
+		Tool: &Tool{ID: "a", Name: "Bash", Kind: "exec", Status: string(SpanCompleted)}})
+	got := f.since(0)
+	if len(got.Open) != 1 || got.Open[0].ID != "s1:tool:a" {
+		t.Fatalf("live span changed: %+v", got)
+	}
+	// An imported started tool gives no span, and a duplicate imported event is ignored.
+	f = newSpanFold("s1")
+	f.apply(Event{Seq: 1, At: at(1000), Start: at(0), Source: SourceTranscript, Type: EventTool,
+		Tool: &Tool{ID: "b", Name: "Bash", Kind: "exec", Status: toolStarted}})
+	f.apply(Event{Seq: 2, At: at(1000), Start: at(0), Source: SourceTranscript, Type: EventUsage, Usage: &Usage{MessageID: "m"}})
+	f.apply(Event{Seq: 3, At: at(1000), Start: at(0), Source: SourceTranscript, Type: EventUsage, Usage: &Usage{MessageID: "m"}})
+	got = f.since(0)
+	if got.Open != nil || len(got.Spans) != 1 || got.Spans[0].ID != "s1:model:m" || got.Spans[0].Seq != 2 {
+		t.Fatalf("imported spans = %+v", got)
+	}
+}
+
 func toolEvent(at time.Time, id, status string) Event {
 	return Event{At: at, Type: EventTool, Tool: &Tool{ID: id, Name: "Bash", Kind: "exec", Input: "ls", Status: status}}
 }

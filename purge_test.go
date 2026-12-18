@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/trebi-ai/agent-visor/internal/store"
 )
 
 func TestPurge(t *testing.T) {
@@ -140,6 +142,20 @@ func TestSweepDropsLoginOutput(t *testing.T) {
 	}
 	if err := v.dropOutput(ended); err != nil {
 		t.Fatalf("drop a missing log: %v", err)
+	}
+}
+
+func TestForgetDropsTranscriptState(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	v := newTestVisor(t, t.TempDir(), "", nil)
+	defer v.Close(ctx)
+	if err := v.st.Put(ctx, store.KindTranscript, "ses_1", []byte(`{"files":{}}`)); err != nil {
+		t.Fatal(err)
+	}
+	v.forget(ctx, "ses_1")
+	if _, err := v.st.Get(ctx, store.KindTranscript, "ses_1"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("transcript state after forget: %v, want ErrNotFound", err)
 	}
 }
 

@@ -25,7 +25,12 @@ type Event struct {
 	Seq     uint64    `json:"seq"`
 	Session string    `json:"session,omitempty"`
 	At      time.Time `json:"at"`
-	Type    EventType `json:"type"`
+	// Start is the start of the interval of an imported event.
+	Start time.Time `json:"start,omitzero"`
+	Type  EventType `json:"type"`
+	// Source is SourceTranscript for an imported event; empty for all other
+	// events.
+	Source string `json:"source,omitempty"`
 	// State is the new state of a session.state event.
 	State State `json:"state,omitempty"`
 	// Turn counts the finished user turns of a wire session.
@@ -132,6 +137,10 @@ type EventStream struct {
 	mu     sync.Mutex
 	err    error
 }
+
+// SourceTranscript is the source of an event that the visor imported from a
+// vendor transcript.
+const SourceTranscript = "transcript"
 
 // Event types.
 const (

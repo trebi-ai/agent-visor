@@ -429,6 +429,9 @@ func (v *Visor) applyHook(ctx context.Context, rec *record, e hooks.Event) {
 // hookEffect records the requests, prompts, and results of one hook event,
 // and gives the state that the event moves the session to.
 func (v *Visor) hookEffect(ctx context.Context, rec *record, e hooks.Event, observed bool) (State, bool) {
+	if observed && e.Transcript != "" {
+		v.recordTranscriptPath(ctx, rec, e.Transcript)
+	}
 	switch e.Kind {
 	case hooks.KindSessionStart:
 		return StateIdle, true
@@ -456,9 +459,19 @@ func (v *Visor) hookEffect(ctx context.Context, rec *record, e hooks.Event, obse
 	case hooks.KindStop:
 		v.closePending(ctx, rec)
 		v.endTurn(ctx, rec, e)
+		if observed {
+			if err := v.importTranscript(ctx, rec, false); err != nil {
+				v.log.Debug("import transcript", "session_id", rec.s.ID, "err", err)
+			}
+		}
 		return StateIdle, true
 	case hooks.KindSessionEnd:
 		v.closePending(ctx, rec)
+		if observed {
+			if err := v.importTranscript(ctx, rec, true); err != nil {
+				v.log.Debug("import transcript", "session_id", rec.s.ID, "err", err)
+			}
+		}
 		return StateExited, observed
 	}
 	return "", false

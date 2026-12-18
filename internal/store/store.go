@@ -30,12 +30,13 @@ type EventRow struct {
 
 // Document kinds.
 const (
-	KindMeta      = "meta"
-	KindProject   = "project"
-	KindWorkdir   = "workdir"
-	KindSession   = "session"
-	KindHarness   = "harness"
-	schemaVersion = 2
+	KindMeta       = "meta"
+	KindProject    = "project"
+	KindWorkdir    = "workdir"
+	KindSession    = "session"
+	KindTranscript = "transcript"
+	KindHarness    = "harness"
+	schemaVersion  = 2
 )
 
 // ErrNotFound reports a missing document.

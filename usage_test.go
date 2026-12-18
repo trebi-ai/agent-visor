@@ -3,6 +3,7 @@ package agentvisor
 import (
 	"reflect"
 	"testing"
+	"time"
 )
 
 func TestSessionUsageFold(t *testing.T) {
@@ -116,6 +117,27 @@ func TestSessionUsageIncremental(t *testing.T) {
 	}
 	if got := read("s1"); !reflect.DeepEqual(got, want.snapshot()) {
 		t.Fatalf("second read %+v", got)
+	}
+}
+
+func TestImportedEventsLeaveLiveRules(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+	// An event with no Source keeps the live rule, even with a Start.
+	f := newUsageFold("s1")
+	f.apply(Event{Seq: 1, At: start, Start: start, Type: EventUsage, Usage: &Usage{Input: 5, MessageID: "msg_d"}}, "sess")
+	if got, want := f.snapshot(), (SessionUsage{Session: "s1", Seq: 1, Pending: Usage{Input: 5}}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("driven usage = %+v, want %+v", got, want)
+	}
+	// An imported usage counts once in Total and Models, not Pending.
+	f = newUsageFold("s1")
+	ev := Event{Seq: 1, At: start, Start: start, Source: SourceTranscript, Type: EventUsage, Usage: &Usage{Input: 7, Model: "m", MessageID: "msg_i"}}
+	f.apply(ev, "sess")
+	ev.Seq = 2
+	f.apply(ev, "sess")
+	want := SessionUsage{Session: "s1", Seq: 2, Total: Usage{Input: 7, Model: "m"}, Models: []Usage{{Input: 7, Model: "m"}}}
+	if got := f.snapshot(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("imported usage = %+v, want %+v", got, want)
 	}
 }
 

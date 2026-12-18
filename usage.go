@@ -38,12 +38,14 @@ type usageFold struct {
 	last map[string]Usage
 	// pending is the last count of each model call since the last result.
 	pending map[string]Usage
+	// seen is the message IDs of the imported model calls that are in Total.
+	seen map[string]bool
 }
 
 func newUsageFold(id string) *usageFold {
 	return &usageFold{
 		out:    SessionUsage{Session: id},
-		models: map[string]Usage{}, last: map[string]Usage{}, pending: map[string]Usage{},
+		models: map[string]Usage{}, last: map[string]Usage{}, pending: map[string]Usage{}, seen: map[string]bool{},
 	}
 }
 
@@ -51,6 +53,19 @@ func newUsageFold(id string) *usageFold {
 func (f *usageFold) apply(e Event, model string) {
 	f.out.Seq = max(f.out.Seq, e.Seq)
 	switch {
+	case e.Type == EventUsage && e.Source == SourceTranscript:
+		u := e.Usage
+		if u == nil || u.MessageID == "" || f.seen[u.MessageID] {
+			return
+		}
+		f.seen[u.MessageID] = true
+		f.out.Total.add(*u)
+		m := u.Model
+		sum := f.models[m]
+		sum.add(*u)
+		sum.Model = m
+		f.models[m] = sum
+		f.last[u.MessageID] = *u
 	case e.Type == EventResult && e.Result != nil:
 		r := e.Result
 		f.out.Total.add(r.Usage)
@@ -170,12 +185,19 @@ func (v *Visor) readFolds(ctx context.Context, id string, use func(u *usageFold,
 	v.mu.Lock()
 	rec, ok := v.sessions[id]
 	var model string
+	var observed bool
 	if ok {
 		model = rec.s.Model
+		observed = rec.s.Kind == KindObserved
 	}
 	v.mu.Unlock()
 	if !ok {
 		return fmt.Errorf("%w: session %s", ErrNotFound, id)
+	}
+	if observed {
+		if err := v.importTranscript(ctx, rec, false); err != nil {
+			v.log.Debug("import transcript", "session_id", id, "err", err)
+		}
 	}
 	return v.folds.read(ctx, id, model, v.events.head(), use)
 }

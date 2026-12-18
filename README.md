@@ -16,7 +16,7 @@ Status: early. The library core works in the process. The socket, the CLI, and t
 - Lets a client attach to a session as a terminal or as a chat view, and hand a session over between the two.
 - Finds projects from paths and manages workdirs: the main checkout, git worktrees, and plain folders.
 - Detects, installs, updates, and logs in to the harnesses (Claude Code, Codex, and others), lists their models, and reads their accounts and plan limits. It installs Claude Code, Codex, and OpenCode from the vendor download, and the others with npm. When the machine has no npm, it downloads a private Node.
-- Takes hook calls from sessions that a user starts outside the visor, and shows them as observed sessions. A hook call can carry labels, which join it to a session of a backend.
+- Takes hook calls from sessions that a user starts outside the visor, and shows them as observed sessions. Their usage and time spans come from their vendor transcript, read through agent-wire. A hook call can carry labels, which join it to a session of a backend.
 - Takes optional backends. `backend/orca` runs sessions in the terminals of the Orca app.
 - Upgrades itself when no session needs it.
 - Keeps a short frame log of each wire session with no stream fragments. When a stream fails, it keeps the fragments in `fragments/<id>.ndjson` for 30 days (`Options.KeepFragments`). It forgets an exited session after 7 days (`Options.KeepExited`).
