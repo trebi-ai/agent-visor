@@ -20,117 +20,6 @@ const (
 	trCodexSubID  = "01a12345-6789-7abc-8def-0123456789ac"
 )
 
-func trFixture(t *testing.T, parts ...string) []byte {
-	t.Helper()
-	data, err := os.ReadFile(filepath.Join(append([]string{"testdata", "transcript"}, parts...)...))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return data
-}
-
-func trWrite(t *testing.T, path string, data []byte) {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// trCodexDay gives the day folder that agent-wire searches for a Codex id.
-func trCodexDay(id string) string {
-	h := id[0:8] + id[9:13]
-	n, err := strconv.ParseUint(h, 16, 64)
-	if err != nil {
-		panic(err)
-	}
-	day := time.UnixMilli(int64(n)).In(time.Local)
-	return filepath.Join(day.Format("2006"), day.Format("01"), day.Format("02"))
-}
-
-func trCodexPath(home, id string) string {
-	return filepath.Join(home, "harness", "codex", "sessions", trCodexDay(id), "rollout-2026-10-22T10-00-00-"+id+".jsonl")
-}
-
-func trCodexHome(t *testing.T, home string) string {
-	t.Helper()
-	mainPath := trCodexPath(home, trCodexMainID)
-	trWrite(t, mainPath, trFixture(t, "codex", "rollout-0.177.4", "main.jsonl"))
-	trWrite(t, trCodexPath(home, trCodexSubID), trFixture(t, "codex", "rollout-0.177.4", "sub.jsonl"))
-	return mainPath
-}
-
-func trHook(t *testing.T, v *Visor, harness, event, cwd, vendorID, transcript string, extra map[string]any) Session {
-	t.Helper()
-	p := map[string]any{"transcript_path": transcript}
-	maps.Copy(p, extra)
-	return hookCall(t, v, HookCall{Harness: harness, Payload: hookPayload(t, event, vendorID, cwd, p)})
-}
-
-func trStart(t *testing.T, v *Visor, harness, cwd, vendorID, transcript string) string {
-	t.Helper()
-	s := trHook(t, v, harness, "SessionStart", cwd, vendorID, transcript, map[string]any{"source": "startup"})
-	if s.ID == "" {
-		t.Fatal("no observed session")
-	}
-	return s.ID
-}
-
-func trStop(t *testing.T, v *Visor, harness, cwd, vendorID, transcript string) {
-	t.Helper()
-	trHook(t, v, harness, "Stop", cwd, vendorID, transcript, map[string]any{"last_assistant_message": "done"})
-}
-
-func trSessionEvents(t *testing.T, v *Visor, id string) []Event {
-	t.Helper()
-	rows, err := v.st.Events(t.Context(), 0, v.events.head(), []string{id}, 10000)
-	if err != nil {
-		t.Fatal(err)
-	}
-	out := make([]Event, 0, len(rows))
-	for _, r := range rows {
-		var e Event
-		if err := json.Unmarshal(r.Data, &e); err != nil {
-			t.Fatal(err)
-		}
-		out = append(out, e)
-	}
-	return out
-}
-
-func trImportedUsage(t *testing.T, v *Visor, id string) []string {
-	t.Helper()
-	var out []string
-	for _, e := range trSessionEvents(t, v, id) {
-		if e.Type == EventUsage && e.Source == SourceTranscript && e.Usage != nil {
-			out = append(out, e.Usage.MessageID)
-		}
-	}
-	return out
-}
-
-func trImportedTools(t *testing.T, v *Visor, id string) []string {
-	t.Helper()
-	var out []string
-	for _, e := range trSessionEvents(t, v, id) {
-		if e.Type == EventTool && e.Source == SourceTranscript && e.Tool != nil {
-			out = append(out, e.Tool.ID)
-		}
-	}
-	return out
-}
-
-func trAt(t *testing.T, s string) time.Time {
-	t.Helper()
-	at, err := time.Parse(time.RFC3339Nano, s)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return at
-}
-
 func TestObservedCodexUsage(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -420,4 +309,115 @@ func TestTranscriptStateRoundTrip(t *testing.T) {
 	if !strings.Contains(string(data), `"parentTool":"call-spawn"`) {
 		t.Fatalf("json = %s", data)
 	}
+}
+
+func trFixture(t *testing.T, parts ...string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(append([]string{"testdata", "transcript"}, parts...)...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func trWrite(t *testing.T, path string, data []byte) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// trCodexDay gives the day folder that agent-wire searches for a Codex id.
+func trCodexDay(id string) string {
+	h := id[0:8] + id[9:13]
+	n, err := strconv.ParseUint(h, 16, 64)
+	if err != nil {
+		panic(err)
+	}
+	day := time.UnixMilli(int64(n)).In(time.Local)
+	return filepath.Join(day.Format("2006"), day.Format("01"), day.Format("02"))
+}
+
+func trCodexPath(home, id string) string {
+	return filepath.Join(home, "harness", "codex", "sessions", trCodexDay(id), "rollout-2026-10-22T10-00-00-"+id+".jsonl")
+}
+
+func trCodexHome(t *testing.T, home string) string {
+	t.Helper()
+	mainPath := trCodexPath(home, trCodexMainID)
+	trWrite(t, mainPath, trFixture(t, "codex", "rollout-0.177.4", "main.jsonl"))
+	trWrite(t, trCodexPath(home, trCodexSubID), trFixture(t, "codex", "rollout-0.177.4", "sub.jsonl"))
+	return mainPath
+}
+
+func trHook(t *testing.T, v *Visor, harness, event, cwd, vendorID, transcript string, extra map[string]any) Session {
+	t.Helper()
+	p := map[string]any{"transcript_path": transcript}
+	maps.Copy(p, extra)
+	return hookCall(t, v, HookCall{Harness: harness, Payload: hookPayload(t, event, vendorID, cwd, p)})
+}
+
+func trStart(t *testing.T, v *Visor, harness, cwd, vendorID, transcript string) string {
+	t.Helper()
+	s := trHook(t, v, harness, "SessionStart", cwd, vendorID, transcript, map[string]any{"source": "startup"})
+	if s.ID == "" {
+		t.Fatal("no observed session")
+	}
+	return s.ID
+}
+
+func trStop(t *testing.T, v *Visor, harness, cwd, vendorID, transcript string) {
+	t.Helper()
+	trHook(t, v, harness, "Stop", cwd, vendorID, transcript, map[string]any{"last_assistant_message": "done"})
+}
+
+func trSessionEvents(t *testing.T, v *Visor, id string) []Event {
+	t.Helper()
+	rows, err := v.st.Events(t.Context(), 0, v.events.head(), []string{id}, 10000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := make([]Event, 0, len(rows))
+	for _, r := range rows {
+		var e Event
+		if err := json.Unmarshal(r.Data, &e); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+func trImportedUsage(t *testing.T, v *Visor, id string) []string {
+	t.Helper()
+	var out []string
+	for _, e := range trSessionEvents(t, v, id) {
+		if e.Type == EventUsage && e.Source == SourceTranscript && e.Usage != nil {
+			out = append(out, e.Usage.MessageID)
+		}
+	}
+	return out
+}
+
+func trImportedTools(t *testing.T, v *Visor, id string) []string {
+	t.Helper()
+	var out []string
+	for _, e := range trSessionEvents(t, v, id) {
+		if e.Type == EventTool && e.Source == SourceTranscript && e.Tool != nil {
+			out = append(out, e.Tool.ID)
+		}
+	}
+	return out
+}
+
+func trAt(t *testing.T, s string) time.Time {
+	t.Helper()
+	at, err := time.Parse(time.RFC3339Nano, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return at
 }

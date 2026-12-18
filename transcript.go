@@ -46,12 +46,12 @@ func (v *Visor) recordTranscriptPath(ctx context.Context, rec *record, path stri
 		v.log.Debug("load transcript state", "session_id", s.ID, "err", err)
 		return
 	}
-	if f, ok := state.Files[path]; ok && f.Harness == s.Harness && f.Session == s.VendorID && f.Parent == "" && f.ParentTool == "" {
+	if f, ok := state.Files[path]; ok && isMainTranscriptFile(f, s.Harness, s.VendorID) {
 		return
 	}
 	f := transcriptFile{Harness: s.Harness, Session: s.VendorID, Cursor: state.Files[path].Cursor}
 	for p, old := range state.Files {
-		if old.Parent == "" && old.ParentTool == "" && old.Harness == f.Harness && old.Session == f.Session {
+		if isMainTranscriptFile(old, f.Harness, f.Session) {
 			delete(state.Files, p)
 		}
 	}
@@ -59,6 +59,23 @@ func (v *Visor) recordTranscriptPath(ctx context.Context, rec *record, path stri
 	if err := v.saveTranscriptState(ctx, s.ID, state); err != nil {
 		v.log.Debug("save transcript state", "session_id", s.ID, "err", err)
 	}
+}
+
+func isMainTranscriptFile(f transcriptFile, harness, vendorID string) bool {
+	return f.Parent == "" && f.ParentTool == "" && f.Harness == harness && f.Session == vendorID
+}
+
+// transcriptImport is one import pass of the transcript files of a session.
+type transcriptImport struct {
+	v      *Visor
+	rec    *record
+	sess   Session
+	final  bool
+	state  transcriptState
+	queue  []string
+	queued map[string]bool
+	// changed marks that the state differs from the stored state.
+	changed bool
 }
 
 // importTranscript appends the model and tool calls of the vendor transcript
@@ -76,110 +93,153 @@ func (v *Visor) importTranscript(ctx context.Context, rec *record, final bool) e
 	if err != nil {
 		return err
 	}
-	main, ok, err := v.mainTranscript(s, state)
-	if err != nil {
+	imp := transcriptImport{v: v, rec: rec, sess: s, final: final, state: state, queued: map[string]bool{}}
+	if err := imp.prepare(); err != nil {
 		return err
 	}
-	if !ok {
-		return nil
-	}
-	changed := false
-	for p, old := range state.Files {
-		if p != main.Path && old.Parent == "" && old.ParentTool == "" && old.Harness == s.Harness && old.Session == s.VendorID {
-			delete(state.Files, p)
-			changed = true
+	for len(imp.queue) > 0 {
+		path := imp.queue[0]
+		imp.queue = imp.queue[1:]
+		if err := imp.read(ctx, path); err != nil {
+			return err
 		}
 	}
-	f, exists := state.Files[main.Path]
-	if !exists || f.Parent != "" || f.ParentTool != "" || f.Harness != s.Harness || f.Session != s.VendorID {
-		f = transcriptFile{Harness: s.Harness, Session: s.VendorID, Cursor: f.Cursor}
-		state.Files[main.Path] = f
-		changed = true
+	if imp.changed {
+		return v.saveTranscriptState(ctx, s.ID, imp.state)
 	}
-	queue := []string{main.Path}
+	return nil
+}
+
+// prepare finds the main transcript and gives the files to read in order.
+func (imp *transcriptImport) prepare() error {
+	tr, ok, err := imp.v.mainTranscript(imp.sess, imp.state)
+	if err != nil || !ok {
+		return err
+	}
+	imp.keepMainFile(tr.Path)
+	imp.enqueue(tr.Path)
 	var subs []string
-	for p, sf := range state.Files {
-		if p == main.Path || (sf.Parent == "" && sf.ParentTool == "") {
-			continue
+	for p, sf := range imp.state.Files {
+		if p != tr.Path && (sf.Parent != "" || sf.ParentTool != "") {
+			subs = append(subs, p)
 		}
-		subs = append(subs, p)
 	}
 	slices.Sort(subs)
-	queued := map[string]bool{main.Path: true}
 	for _, p := range subs {
-		queue = append(queue, p)
-		queued[p] = true
+		imp.enqueue(p)
 	}
-	for i := 0; i < len(queue); i++ {
-		path := queue[i]
-		f := state.Files[path]
-		tr, err := agentwire.TranscriptAt(agentwire.Harness(f.Harness), path)
+	return nil
+}
+
+func (imp *transcriptImport) keepMainFile(path string) {
+	for p, old := range imp.state.Files {
+		if p != path && isMainTranscriptFile(old, imp.sess.Harness, imp.sess.VendorID) {
+			delete(imp.state.Files, p)
+			imp.changed = true
+		}
+	}
+	f := imp.state.Files[path]
+	if isMainTranscriptFile(f, imp.sess.Harness, imp.sess.VendorID) {
+		return
+	}
+	imp.state.Files[path] = transcriptFile{Harness: imp.sess.Harness, Session: imp.sess.VendorID, Cursor: f.Cursor}
+	imp.changed = true
+}
+
+func (imp *transcriptImport) enqueue(path string) {
+	if imp.queued[path] {
+		return
+	}
+	imp.queue = append(imp.queue, path)
+	imp.queued[path] = true
+}
+
+// read imports the new events of one transcript file from its cursor.
+func (imp *transcriptImport) read(ctx context.Context, path string) error {
+	f := imp.state.Files[path]
+	read, err := imp.readFile(ctx, path, f)
+	if err != nil {
+		if serr := imp.save(ctx); serr != nil {
+			return serr
+		}
+		if errors.Is(err, agentwire.ErrNoTranscript) || errors.Is(err, agentwire.ErrUnsupported) {
+			return nil
+		}
+		return err
+	}
+	if !sameTranscriptCursor(f.Cursor, read.Cursor) {
+		f.Cursor = read.Cursor
+		imp.state.Files[path] = f
+		imp.changed = true
+	}
+	if err := imp.applyEvents(ctx, f, read.Events); err != nil {
+		return err
+	}
+	return imp.save(ctx)
+}
+
+func (imp *transcriptImport) readFile(ctx context.Context, path string, f transcriptFile) (agentwire.TranscriptRead, error) {
+	tr, err := agentwire.TranscriptAt(agentwire.Harness(f.Harness), path)
+	if err != nil {
+		return agentwire.TranscriptRead{}, fmt.Errorf("find transcript %s: %w", path, err)
+	}
+	read, err := agentwire.ReadTranscript(ctx, tr, f.Cursor, agentwire.TranscriptOptions{Final: imp.final})
+	if err != nil {
+		return agentwire.TranscriptRead{}, fmt.Errorf("read transcript %s: %w", path, err)
+	}
+	return read, nil
+}
+
+func (imp *transcriptImport) applyEvents(ctx context.Context, f transcriptFile, events []agentwire.TranscriptEvent) error {
+	sub := f.Parent != "" || f.ParentTool != ""
+	for _, te := range events {
+		if te.Type == agentwire.EventTool && !sub && te.Tool != nil && te.SubAgent && len(te.SubSessions) > 0 {
+			if err := imp.addSubTranscripts(te.Tool.ID, te.SubSessions); err != nil {
+				return err
+			}
+		}
+		ev, ok := transcriptEvent(te, f)
+		if !ok {
+			continue
+		}
+		if err := imp.v.appendImported(ctx, imp.rec, ev); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// addSubTranscripts adds the sub-agent files of a tool call to the state.
+func (imp *transcriptImport) addSubTranscripts(toolID string, ids []string) error {
+	for _, id := range ids {
+		if id == "" || hasSubTranscript(imp.state, id) {
+			continue
+		}
+		tr, err := imp.v.findTranscript(imp.sess.Harness, id)
 		if err != nil {
 			if errors.Is(err, agentwire.ErrNoTranscript) || errors.Is(err, agentwire.ErrUnsupported) {
 				continue
 			}
-			return fmt.Errorf("find transcript %s: %w", path, err)
+			return fmt.Errorf("find transcript of %s: %w", id, err)
 		}
-		read, err := agentwire.ReadTranscript(ctx, tr, f.Cursor, agentwire.TranscriptOptions{Final: final})
-		if err != nil {
-			if changed {
-				if serr := v.saveTranscriptState(ctx, s.ID, state); serr != nil {
-					return serr
-				}
-			}
-			if errors.Is(err, agentwire.ErrNoTranscript) || errors.Is(err, agentwire.ErrUnsupported) {
-				continue
-			}
-			return fmt.Errorf("read transcript %s: %w", path, err)
+		existing := imp.state.Files[tr.Path]
+		imp.state.Files[tr.Path] = transcriptFile{
+			Harness: imp.sess.Harness, Session: id, Parent: imp.sess.VendorID, ParentTool: toolID, Cursor: existing.Cursor,
 		}
-		if !sameTranscriptCursor(f.Cursor, read.Cursor) {
-			f.Cursor = read.Cursor
-			state.Files[path] = f
-			changed = true
-		}
-		sub := f.Parent != "" || f.ParentTool != ""
-		for _, te := range read.Events {
-			if te.Type == agentwire.EventTool && !sub && te.Tool != nil && te.SubAgent && len(te.SubSessions) > 0 {
-				for _, id := range te.SubSessions {
-					if id == "" || hasSubTranscript(state, id) {
-						continue
-					}
-					str, err := v.findTranscript(s.Harness, id)
-					if err != nil {
-						if errors.Is(err, agentwire.ErrNoTranscript) || errors.Is(err, agentwire.ErrUnsupported) {
-							continue
-						}
-						return fmt.Errorf("find transcript of %s: %w", id, err)
-					}
-					existing := state.Files[str.Path]
-					state.Files[str.Path] = transcriptFile{
-						Harness: s.Harness, Session: id, Parent: s.VendorID, ParentTool: te.Tool.ID, Cursor: existing.Cursor,
-					}
-					if !queued[str.Path] {
-						queue = append(queue, str.Path)
-						queued[str.Path] = true
-					}
-					changed = true
-				}
-			}
-			ev, ok := transcriptEvent(te, f)
-			if !ok {
-				continue
-			}
-			if err := v.appendImported(ctx, rec, ev); err != nil {
-				return err
-			}
-		}
-		if changed {
-			if err := v.saveTranscriptState(ctx, s.ID, state); err != nil {
-				return err
-			}
-			changed = false
-		}
+		imp.enqueue(tr.Path)
+		imp.changed = true
 	}
-	if changed {
-		return v.saveTranscriptState(ctx, s.ID, state)
+	return nil
+}
+
+func (imp *transcriptImport) save(ctx context.Context) error {
+	if !imp.changed {
+		return nil
 	}
+	if err := imp.v.saveTranscriptState(ctx, imp.sess.ID, imp.state); err != nil {
+		return err
+	}
+	imp.changed = false
 	return nil
 }
 
