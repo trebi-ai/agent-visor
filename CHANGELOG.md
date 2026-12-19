@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.18.0 (2026-12-19)
+
+- Fixed: a separate Codex home and the home of a Codex variant copied `model` and `models.default` from the config of the user. They did this also when `model_provider` named a service other than OpenAI. The vendor then asked OpenAI for a model of that service. Now the home copies the two keys only when the config names OpenAI or no service. A rebuild also removes the copy of an earlier build.
+- Requires agent-wire v0.27.0.
+
 ## v0.17.0 (2026-12-17)
 
 - Added: usage and time spans of observed sessions from their transcript. When a stop or session end hook arrives, and when a client asks for usage or spans, the visor imports the model and tool calls from the stored vendor transcript through agent-wire, with their real start and end times. Imported events are deduplicated and never open or close live spans.

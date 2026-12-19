@@ -429,11 +429,14 @@ func writeProductFiles(home string, product map[string][]byte) error {
 }
 
 // buildKeyFile writes the shared keys, the defaults, the policy keys, and
-// the MCP servers into one home file.
+// the MCP servers into one home file. A key that a shared entry leaves out
+// goes, so it does not stay from an earlier copy.
 func (m *Manager) buildKeyFile(name, home, rel string, entries []agentwire.HomeFile, st state) error {
 	h := m.kind(name)
 	path := filepath.Join(home, rel)
 	return m.editFile(path, func(b []byte) ([]byte, error) {
+		// named is the fixed list: an entry with no keys never copies a key
+		// that another entry leaves out.
 		var named []string
 		for _, e := range entries {
 			named = append(named, e.Keys...)
@@ -448,6 +451,7 @@ func (m *Manager) buildKeyFile(name, home, rel string, entries []agentwire.HomeF
 				if err != nil {
 					return nil, err
 				}
+				keys = agentwire.HomeKeysFor(h, e, user)
 				var skip []string
 				if keys == nil {
 					skip = named
@@ -456,6 +460,19 @@ func (m *Manager) buildKeyFile(name, home, rel string, entries []agentwire.HomeF
 					b = out
 				} else {
 					m.log.Warn("copy the user keys", "harness", name, "key", e.Key, "err", err)
+				}
+				var left []string
+				for _, k := range e.Keys {
+					if !slices.Contains(keys, k) {
+						left = append(left, k)
+					}
+				}
+				if len(left) > 0 {
+					out, err := agentwire.DropKeys(e.Format, b, left)
+					if err != nil {
+						return nil, err
+					}
+					b = out
 				}
 				continue
 			}
@@ -540,10 +557,10 @@ func (m *Manager) lockedShare(f agentwire.HomeFile, st state) *bool {
 
 // fileKeys gives the keys that a keys entry owns in its home file.
 func (m *Manager) fileKeys(name string, f agentwire.HomeFile) []string {
-	if f.Keys != nil {
-		return f.Keys
-	}
 	data, _ := readOptional(filepath.Join(m.userHome(), f.User)) // a missing user file has no keys
+	if f.Keys != nil {
+		return agentwire.HomeKeysFor(m.kind(name), f, data)
+	}
 	var named []string
 	for _, e := range agentwire.HomeFiles(m.kind(name)) {
 		if e.Home == f.Home {

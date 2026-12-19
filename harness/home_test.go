@@ -1,10 +1,12 @@
 package harness
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -215,6 +217,99 @@ func TestHomeBlocked(t *testing.T) {
 			t.Fatalf("not blocked: %+v", f)
 		}
 	}
+}
+
+// TestBuildKeyFileSkipsForeignModel covers a separate Codex home and the
+// home of a Codex variant. They copy the model of the user only when the
+// config of the user names OpenAI or no service.
+func TestBuildKeyFileSkipsForeignModel(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	o := r.m.o
+	o.Names = []string{"codex"}
+	o.Variants = func() map[string]string { return map[string]string{"codex-alt": "codex"} }
+	m := New(r.home, r.m.st, r.wire, o)
+	t.Cleanup(func() { _ = m.Close(context.Background()) }) // test cleanup
+	ctx := t.Context()
+	names := []string{"codex", "codex-alt"}
+	for _, name := range names {
+		if _, err := m.SetAuthMode(ctx, name, AuthSeparate); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The home of an earlier build holds a copy of the model of ZAI.
+	stale := "model = \"glm-5.4\"\n\n[models]\ndefault = \"glm-5.4\"\n"
+	zai := "model_provider = \"ZAI\"\nmodel = \"glm-5.4\"\npermission_mode = \"read-only\"\n\n[models]\ndefault = \"glm-5.4\"\n\n[model_providers.ZAI]\nname = \"ZAI\"\n"
+	for _, tc := range []struct{ name, user, model, def string }{
+		{"ZAI", zai, "", ""},
+		{"openai", "model_provider = \"openai\"\nmodel = \"gpt-5.5\"\npermission_mode = \"read-only\"\n\n[models]\ndefault = \"gpt-5.5\"\n", `"gpt-5.5"`, `"gpt-5.5"`},
+		{"no service", "model = \"gpt-5.5\"\npermission_mode = \"read-only\"\n\n[models]\ndefault = \"gpt-5.5\"\n", `"gpt-5.5"`, `"gpt-5.5"`},
+	} {
+		for _, name := range names {
+			writeFile(t, filepath.Join(r.home, "harness", name, "config.toml"), stale)
+		}
+		writeFile(t, filepath.Join(r.user, ".codex/config.toml"), tc.user)
+		for _, name := range names {
+			l, err := m.Launch(ctx, name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			keys := configKeys(t, filepath.Join(l.Home, "config.toml"))
+			if keys["model"] != tc.model || keys["models.default"] != tc.def {
+				t.Errorf("%s, %s: model %q and default %q, want %q and %q", tc.name, name, keys["model"], keys["models.default"], tc.model, tc.def)
+			}
+			if keys["permission_mode"] != `"read-only"` {
+				t.Errorf("%s, %s: permission_mode %q", tc.name, name, keys["permission_mode"])
+			}
+			if keys["model_provider"] != "" || keys["model_providers.ZAI.name"] != "" {
+				t.Errorf("%s, %s: the service came along: %v", tc.name, name, keys)
+			}
+		}
+	}
+
+	// A rebuild drops the model of an earlier copy. From empty, the own copy
+	// loses the keys that the entry copies.
+	home := filepath.Join(r.home, "harness", "codex", "config.toml")
+	writeFile(t, filepath.Join(r.user, ".codex/config.toml"), zai)
+	if _, err := m.Launch(ctx, "codex"); err != nil {
+		t.Fatal(err)
+	}
+	if keys := configKeys(t, home); keys["model"] != "" || keys["permission_mode"] != `"read-only"` {
+		t.Fatalf("rebuild: %v", keys)
+	}
+	if _, err := m.OwnFile(ctx, "codex", "config_prefs", OwnFromEmpty); err != nil {
+		t.Fatal(err)
+	}
+	if keys := configKeys(t, home); keys["permission_mode"] != "" || keys["model"] != "" {
+		t.Errorf("own from empty: %v", keys)
+	}
+}
+
+// configKeys gives the raw value of each "key = value" line of a TOML file,
+// by "table.key".
+func configKeys(t *testing.T, path string) map[string]string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, table := map[string]string{}, ""
+	for line := range strings.SplitSeq(string(b), "\n") {
+		trim := strings.TrimSpace(line)
+		if h, ok := strings.CutPrefix(trim, "["); ok && strings.HasSuffix(h, "]") {
+			table = strings.TrimSuffix(h, "]")
+			continue
+		}
+		k, v, ok := strings.Cut(trim, "=")
+		if !ok {
+			continue
+		}
+		if table != "" {
+			k = table + "." + k
+		}
+		out[strings.TrimSpace(k)] = strings.TrimSpace(v)
+	}
+	return out
 }
 
 func writeFile(t *testing.T, path, content string) {
