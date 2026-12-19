@@ -32,6 +32,24 @@ type Policy struct {
 	// the home. The visor writes a file when its content changes. The
 	// function can read the home. It runs on each launch.
 	Files func(name, home string) map[string][]byte
+	// Name gives the policy of one harness by name, on top of the policy
+	// of its base. Nil leaves each name on the policy of its base. The
+	// visor calls it at each home build, so a variant made after the
+	// start gets its policy. More than one goroutine can call it at the
+	// same time.
+	Name func(name string) NamePolicy
+}
+
+// NamePolicy is the home policy of one harness name.
+type NamePolicy struct {
+	// Keys are values that the home files of the name must hold.
+	Keys []agentwire.HomeKey
+	// Drop removes keys from a home file, by path relative to the home.
+	// A key is a top-level JSON key, or a TOML key with its table
+	// ("table.key").
+	Drop map[string][]string
+	// Share changes the share of a home file, by key.
+	Share map[string]bool
 }
 
 // HomeFile is one file or folder of a harness home that can share the
@@ -352,7 +370,7 @@ func (m *Manager) prepareHome(name string, st state) (string, map[string]string,
 	}
 	keyFiles, err := m.linkHome(name, home, files, st, product, env)
 	errs := []error{err}
-	for _, rel := range m.policyFiles(h) {
+	for _, rel := range m.policyFiles(name) {
 		keyFiles[rel] = append(keyFiles[rel], agentwire.HomeFile{})
 	}
 	for _, rel := range slices.Sorted(maps.Keys(keyFiles)) {
@@ -485,16 +503,21 @@ func (m *Manager) buildKeyFile(name, home, rel string, entries []agentwire.HomeF
 				b = out
 			}
 		}
-		return m.setPolicyKeys(h, rel, b)
+		return m.setPolicyKeys(name, rel, b)
 	})
 }
 
 // policyFiles lists the home files that get vendor defaults, policy keys,
-// or MCP servers.
-func (m *Manager) policyFiles(h agentwire.Harness) []string {
+// name keys, name drops, or MCP servers.
+func (m *Manager) policyFiles(name string) []string {
+	h := m.kind(name)
+	np := m.namePolicy(name)
 	var out []string
-	for _, k := range slices.Concat(agentwire.HomeDefaults(h), m.o.Policy.Keys[string(h)]) {
+	for _, k := range slices.Concat(agentwire.HomeDefaults(h), m.o.Policy.Keys[string(h)], np.Keys) {
 		out = append(out, k.File)
+	}
+	for rel := range np.Drop {
+		out = append(out, rel)
 	}
 	if mcp := agentwire.HomeMCPFile(h); mcp != "" && len(m.o.Policy.MCPServers) > 0 {
 		out = append(out, mcp)
@@ -502,11 +525,14 @@ func (m *Manager) policyFiles(h agentwire.Harness) []string {
 	return out
 }
 
-// setPolicyKeys sets the vendor defaults, the policy keys, and the MCP
-// servers in the home file rel.
-func (m *Manager) setPolicyKeys(h agentwire.Harness, rel string, b []byte) ([]byte, error) {
+// setPolicyKeys sets the vendor defaults, the policy keys, the MCP servers,
+// and the name keys in the home file rel. Then it drops the keys that the
+// name policy names.
+func (m *Manager) setPolicyKeys(name, rel string, b []byte) ([]byte, error) {
+	h := m.kind(name)
+	np := m.namePolicy(name)
 	var set []agentwire.HomeKey
-	for _, k := range slices.Concat(agentwire.HomeDefaults(h), m.o.Policy.Keys[string(h)]) {
+	for _, k := range slices.Concat(agentwire.HomeDefaults(h), m.o.Policy.Keys[string(h)], np.Keys) {
 		if k.File == rel {
 			set = append(set, k)
 		}
@@ -519,7 +545,27 @@ func (m *Manager) setPolicyKeys(h agentwire.Harness, rel string, b []byte) ([]by
 		b = out
 	}
 	if agentwire.HomeMCPFile(h) == rel && len(m.o.Policy.MCPServers) > 0 {
-		return agentwire.SetHomeMCP(h, b, m.o.Policy.MCPServers)
+		out, err := agentwire.SetHomeMCP(h, b, m.o.Policy.MCPServers)
+		if err != nil {
+			return nil, err
+		}
+		b = out
+	}
+	if drops := np.Drop[rel]; len(drops) > 0 {
+		var format string
+		switch filepath.Ext(rel) {
+		case ".json":
+			format = "json"
+		case ".toml":
+			format = "toml"
+		default:
+			return nil, fmt.Errorf("%w: drop keys from %s", ErrUnsupported, rel)
+		}
+		out, err := agentwire.DropKeys(format, b, drops)
+		if err != nil {
+			return nil, err
+		}
+		b = out
 	}
 	return b, nil
 }
@@ -531,6 +577,9 @@ func (m *Manager) shares(name string, f agentwire.HomeFile, st state) bool {
 	}
 	if fs, ok := st.Files[f.Key]; ok && fs.Own {
 		return false
+	}
+	if v, ok := m.namePolicy(name).Share[f.Key]; ok {
+		return v
 	}
 	if v, ok := m.o.Policy.Share[name][f.Key]; ok {
 		return v
@@ -553,6 +602,14 @@ func (m *Manager) lockedShare(f agentwire.HomeFile, st state) *bool {
 		return &v
 	}
 	return nil
+}
+
+// namePolicy gives the policy of a name. A nil hook gives no policy.
+func (m *Manager) namePolicy(name string) NamePolicy {
+	if m.o.Policy.Name == nil {
+		return NamePolicy{}
+	}
+	return m.o.Policy.Name(name)
 }
 
 // fileKeys gives the keys that a keys entry owns in its home file.

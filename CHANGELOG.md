@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.19.0 (2026-12-19)
+
+- Added: `HarnessPolicy.Name` gives the policy of one harness by name, as a `HarnessNamePolicy`. The visor reads it at each home build, so a variant made after the start gets its policy. The policy sits on top of the policy of the base harness. A nil `Name` gives the home of before.
+- Added: `HarnessNamePolicy` has `Keys`, `Drop`, and `Share`. `Keys` are values that the home files of the name must hold, and they win over the keys that a shared file copies from the user file. `Drop` removes keys from a JSON or TOML home file. `Share` changes the share of a home file by key: the fixed share of a login file and of the hooks stays first, and an own copy of the user wins.
+
 ## v0.18.0 (2026-12-19)
 
 - Fixed: a separate Codex home and the home of a Codex variant copied `model` and `models.default` from the config of the user. They did this also when `model_provider` named a service other than OpenAI. The vendor then asked OpenAI for a model of that service. Now the home copies the two keys only when the config names OpenAI or no service. A rebuild also removes the copy of an earlier build.

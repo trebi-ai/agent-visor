@@ -4,10 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
+
+	agentwire "github.com/trebi-ai/agent-wire"
 )
 
 func TestHomeShared(t *testing.T) {
@@ -285,6 +291,324 @@ func TestBuildKeyFileSkipsForeignModel(t *testing.T) {
 	}
 }
 
+// TestNamePolicyKeys covers the keys of a name policy. They win over the
+// keys that the shared entry copies from the user file, and each build
+// reads the policy again.
+func TestNamePolicyKeys(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	variants := map[string]string{}
+	model := "glm-5.4"
+	m := withOptions(t, r, func(o *Options) {
+		o.Names, o.Variants = []string{"codex"}, func() map[string]string { return variants }
+		o.Policy.Name = func(name string) NamePolicy {
+			if name != "codex-alt" {
+				return NamePolicy{}
+			}
+			return NamePolicy{Keys: []agentwire.HomeKey{
+				{File: "config.toml", Key: "model", Value: model},
+				{File: "config.toml", Key: "model_providers.service.base_url", Value: "https://service.example.test/v1"},
+			}}
+		}
+	})
+	ctx := t.Context()
+	// The config of the user names no service, so the shared entry copies its model.
+	writeFile(t, filepath.Join(r.user, ".codex/config.toml"), "model = \"gpt-5.5\"\n\n[models]\ndefault = \"gpt-5.5\"\n")
+	if _, err := m.SetAuthMode(ctx, "codex", AuthSeparate); err != nil {
+		t.Fatal(err)
+	}
+	// A variant made after the start gets its policy.
+	if _, err := m.SetAuthMode(ctx, "codex-alt", AuthSeparate); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a variant that the manager does not know: %v", err)
+	}
+	variants["codex-alt"] = "codex"
+	if _, err := m.SetAuthMode(ctx, "codex-alt", AuthSeparate); err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(r.home, "harness", "codex-alt", "config.toml")
+	if _, err := m.Launch(ctx, "codex-alt"); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"model": `"glm-5.4"`, "models.default": `"gpt-5.5"`,
+		"model_providers.service.base_url": `"https://service.example.test/v1"`,
+	}
+	if got := configKeys(t, home); !reflect.DeepEqual(got, want) {
+		t.Fatalf("config.toml: %v", got)
+	}
+	// Each build reads the policy again.
+	model = "glm-5.5"
+	if _, err := m.Launch(ctx, "codex-alt"); err != nil {
+		t.Fatal(err)
+	}
+	if got := configKeys(t, home); got["model"] != `"glm-5.5"` {
+		t.Fatalf("a new policy: %v", got)
+	}
+	// The base harness stays on the model of the user.
+	if _, err := m.Launch(ctx, "codex"); err != nil {
+		t.Fatal(err)
+	}
+	if got := configKeys(t, filepath.Join(r.home, "harness", "codex", "config.toml")); got["model"] != `"gpt-5.5"` || got["model_providers.service.base_url"] != "" {
+		t.Fatalf("the base harness: %v", got)
+	}
+}
+
+// TestNamePolicyDrop covers the drops of a name policy. A dropped key
+// leaves the home file, also when only an earlier build wrote it. Each
+// other key stays.
+func TestNamePolicyDrop(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	m := withOptions(t, r, func(o *Options) {
+		o.Names = []string{"claude", "codex"}
+		o.Variants = func() map[string]string { return map[string]string{"claude-alt": "claude", "codex-alt": "codex"} }
+		o.Policy.Name = func(name string) NamePolicy {
+			switch name {
+			case "claude-alt":
+				return NamePolicy{Drop: map[string][]string{"settings.json": {"permissions", "env"}}}
+			case "codex-alt":
+				return NamePolicy{Drop: map[string][]string{"config.toml": {"models.default", "model_providers.openai.base_url"}}}
+			}
+			return NamePolicy{}
+		}
+	})
+	ctx := t.Context()
+	if _, err := m.SetAuthMode(ctx, "codex-alt", AuthSeparate); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(r.user, ".claude/settings.json"), `{"model":"m","permissions":{"allow":["Read"]},"statusLine":"s"}`)
+	writeFile(t, filepath.Join(r.user, ".codex/config.toml"), "model = \"gpt-5.5\"\npermission_mode = \"read-only\"\n\n[models]\ndefault = \"gpt-5.5\"\n")
+	// The home of an earlier build holds keys that the user file does not have.
+	writeFile(t, filepath.Join(r.home, "harness", "claude-alt", "settings.json"), `{"env":{"A":"1"},"stale":true}`)
+	writeFile(t, filepath.Join(r.home, "harness", "codex-alt", "config.toml"), "approval_policy = \"on-request\"\n\n[model_providers.openai]\nbase_url = \"https://old.example.test/v1\"\nwire_api = \"responses\"\n")
+	for _, name := range []string{"claude-alt", "codex-alt"} {
+		if _, err := m.Launch(ctx, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	home := filepath.Join(r.home, "harness", "claude-alt", "settings.json")
+	want := map[string]any{"model": "m", "statusLine": "s", "stale": true}
+	if got := readJSON(t, home); !reflect.DeepEqual(got, want) {
+		t.Fatalf("settings.json: %v", got)
+	}
+	home = filepath.Join(r.home, "harness", "codex-alt", "config.toml")
+	wantTOML := map[string]string{
+		"model": `"gpt-5.5"`, "permission_mode": `"read-only"`, "approval_policy": `"on-request"`,
+		"model_providers.openai.wire_api": `"responses"`,
+	}
+	if got := configKeys(t, home); !reflect.DeepEqual(got, wantTOML) {
+		t.Fatalf("config.toml: %v", got)
+	}
+}
+
+// TestNamePolicyShare covers the share of a name policy. A pi variant that
+// does not share models.json loses the link of an earlier build. The visor
+// makes no copy of a file that is not shared: the real file comes from the
+// product files.
+func TestNamePolicyShare(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	var unshared, product atomic.Bool
+	m := withOptions(t, r, func(o *Options) {
+		o.Names = []string{"pi"}
+		o.Variants = func() map[string]string { return map[string]string{"pi-alt": "pi"} }
+		o.Policy.Name = func(name string) NamePolicy {
+			if name == "pi-alt" && unshared.Load() {
+				return NamePolicy{Share: map[string]bool{"models": false}}
+			}
+			return NamePolicy{}
+		}
+		o.Policy.Files = func(name, _ string) map[string][]byte {
+			if name == "pi-alt" && product.Load() {
+				return map[string][]byte{"models.json": []byte(`{"variant":1}`)}
+			}
+			return nil
+		}
+	})
+	ctx := t.Context()
+	user := filepath.Join(r.user, ".pi/agent/models.json")
+	writeFile(t, user, `{"user":1}`)
+	models := filepath.Join(r.home, "harness", "pi-alt", "models.json")
+	if _, err := m.Launch(ctx, "pi-alt"); err != nil {
+		t.Fatal(err)
+	}
+	if got := linkTarget(t, models); got != user {
+		t.Fatalf("the first build does not share the user file: %q", got)
+	}
+
+	// The policy of the name ends the share. The link of the earlier build goes.
+	unshared.Store(true)
+	if _, err := m.Launch(ctx, "pi-alt"); err != nil {
+		t.Fatal(err)
+	}
+	if got := linkTarget(t, models); got != "" {
+		t.Fatalf("the link stays: %q", got)
+	}
+	rows, err := m.Files(ctx, "pi-alt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared := true
+	for _, f := range rows {
+		if f.Key == "models" {
+			shared = f.Shared
+		}
+	}
+	c, err := m.ReadFile(ctx, "pi-alt", "models", "")
+	if shared || err != nil || c.Side != SideHome || c.Content != "" {
+		t.Fatalf("models after the policy of the name: shared %v, read %+v %v", shared, c, err)
+	}
+
+	// The product gives the variant its own models.json. It is a real file.
+	product.Store(true)
+	if _, err := m.Launch(ctx, "pi-alt"); err != nil {
+		t.Fatal(err)
+	}
+	if got := linkTarget(t, models); got != "" {
+		t.Fatalf("a link, not a real file: %q", got)
+	}
+	if b, err := os.ReadFile(models); err != nil || string(b) != `{"variant":1}` {
+		t.Fatalf("models.json: %q %v", b, err)
+	}
+	// The base harness keeps the share of the user file.
+	if _, err := m.Launch(ctx, "pi"); err != nil {
+		t.Fatal(err)
+	}
+	if got := linkTarget(t, filepath.Join(r.home, "harness", "pi", "models.json")); got != user {
+		t.Fatalf("the base harness: %q", got)
+	}
+}
+
+// TestNamePolicyShareOrder covers the order of the share rules. The auth
+// mode and the hooks policy fix their share first. Then the own copy of
+// the user wins, then the policy of the name, then the share policy by
+// name and by base, then the default of the file.
+func TestNamePolicyShareOrder(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	m := withOptions(t, r, func(o *Options) {
+		o.Names = []string{"pi", "claude"}
+		o.Variants = func() map[string]string { return map[string]string{"pi-alt": "pi", "claude-alt": "claude"} }
+		o.Policy.Share = map[string]map[string]bool{"pi": {"skills": false}, "pi-alt": {"prompts": false, "themes": false}}
+		o.Policy.Name = func(name string) NamePolicy {
+			switch name {
+			case "pi-alt":
+				return NamePolicy{Share: map[string]bool{"themes": true, "models": true, "login": false}}
+			case "claude-alt":
+				return NamePolicy{Share: map[string]bool{"hooks": true}}
+			}
+			return NamePolicy{}
+		}
+	})
+	ctx := t.Context()
+	for _, p := range []string{"skills/a", "prompts/b", "themes/c"} {
+		writeFile(t, filepath.Join(r.user, ".pi/agent", p), "x")
+	}
+	writeFile(t, filepath.Join(r.user, ".pi/agent/models.json"), `{"user":1}`)
+	writeFile(t, filepath.Join(r.user, ".pi/agent/auth.json"), `{"t":1}`)
+	writeFile(t, filepath.Join(r.user, ".claude/settings.json"), `{"model":"m","hooks":{"Stop":[]}}`)
+	launch := func(name string) map[string]HomeFile {
+		l, err := m.Launch(ctx, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if l.Home != m.separateHome(name) {
+			t.Fatalf("%s: home %q", name, l.Home)
+		}
+		rows, err := m.Files(ctx, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		byKey := map[string]HomeFile{}
+		for _, f := range rows {
+			byKey[f.Key] = f
+		}
+		return byKey
+	}
+	byKey := launch("pi-alt")
+	for key, want := range map[string]bool{"skills": false, "prompts": false, "themes": true, "models": true, "login": true} {
+		if byKey[key].Shared != want {
+			t.Errorf("%s of pi-alt shared %v, want %v", key, byKey[key].Shared, want)
+		}
+	}
+	home := filepath.Join(r.home, "harness", "pi-alt")
+	if linkTarget(t, filepath.Join(home, "themes")) == "" || linkTarget(t, filepath.Join(home, "auth.json")) == "" {
+		t.Error("the policy of the name and the shared login make no link")
+	}
+
+	// The own copy of the user wins over the policy of the name.
+	if _, err := m.OwnFile(ctx, "pi-alt", "models", OwnFromUser); err != nil {
+		t.Fatal(err)
+	}
+	byKey = launch("pi-alt")
+	if byKey["models"].Shared || linkTarget(t, filepath.Join(home, "models.json")) != "" {
+		t.Errorf("models after an own copy: %+v", byKey["models"])
+	}
+
+	// The hooks policy fixes the share of the hooks.
+	byKey = launch("claude-alt")
+	if byKey["hooks"].Shared || !byKey["hooks"].Locked {
+		t.Errorf("hooks of claude-alt: %+v", byKey["hooks"])
+	}
+	if s := readJSON(t, filepath.Join(r.home, "harness", "claude-alt", "settings.json")); s["hooks"] != nil || s["model"] != "m" {
+		t.Errorf("settings.json of claude-alt: %v", s)
+	}
+
+	// The base harness stays on the share policy only.
+	byKey = launch("pi")
+	for key, want := range map[string]bool{"skills": false, "prompts": true, "themes": true} {
+		if byKey[key].Shared != want {
+			t.Errorf("%s of pi shared %v, want %v", key, byKey[key].Shared, want)
+		}
+	}
+}
+
+// TestNamePolicyNil covers a nil Name and a Name that gives no policy.
+// Both give the same home.
+func TestNamePolicyNil(t *testing.T) {
+	t.Parallel()
+	plain, empty := newRig(t), newRig(t)
+	names := []string{"claude", "codex", "pi"}
+	variants := func() map[string]string {
+		return map[string]string{"claude-alt": "claude", "codex-alt": "codex", "pi-alt": "pi"}
+	}
+	a := withOptions(t, plain, func(o *Options) { o.Names, o.Variants = names, variants })
+	b := withOptions(t, empty, func(o *Options) {
+		o.Names, o.Variants = names, variants
+		o.Policy.Name = func(string) NamePolicy { return NamePolicy{} }
+	})
+	ctx := t.Context()
+	for _, r := range []*rig{plain, empty} {
+		writeFile(t, filepath.Join(r.user, ".claude.json"), `{"oauthAccount":{"id":"x"},"theme":"dark","projects":{"p":1}}`)
+		writeFile(t, filepath.Join(r.user, ".claude/settings.json"), `{"model":"m","hooks":{"Stop":[]},"statusLine":"s"}`)
+		writeFile(t, filepath.Join(r.user, ".pi/agent/models.json"), `{"user":1}`)
+		writeFile(t, filepath.Join(r.user, ".codex/config.toml"), "model = \"gpt-5.5\"\n")
+	}
+	for _, m := range []*Manager{a, b} {
+		for _, name := range []string{"codex", "codex-alt"} {
+			if _, err := m.SetAuthMode(ctx, name, AuthSeparate); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, name := range []string{"claude", "claude-alt", "pi", "pi-alt", "codex", "codex-alt"} {
+		la, err := a.Launch(ctx, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lb, err := b.Launch(ctx, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if la.Home != a.separateHome(name) || lb.Home != b.separateHome(name) {
+			t.Fatalf("%s: the homes are %+v and %+v", name, la.Home, lb.Home)
+		}
+		if ga, gb := homeSnapshot(t, plain, la), homeSnapshot(t, empty, lb); !maps.Equal(ga, gb) {
+			t.Fatalf("%s: the homes differ\n%v\n%v", name, ga, gb)
+		}
+	}
+}
+
 // configKeys gives the raw value of each "key = value" line of a TOML file,
 // by "table.key".
 func configKeys(t *testing.T, path string) map[string]string {
@@ -342,4 +666,51 @@ func linkTarget(t *testing.T, path string) string {
 		return ""
 	}
 	return got
+}
+
+// withOptions makes a second manager over the rig, with the changes that
+// edit gives to the options of the first.
+func withOptions(t *testing.T, r *rig, edit func(o *Options)) *Manager {
+	t.Helper()
+	o := r.m.o
+	edit(&o)
+	m := New(r.home, r.m.st, r.wire, o)
+	t.Cleanup(func() { _ = m.Close(context.Background()) }) // test cleanup
+	return m
+}
+
+// homeSnapshot gives the home of a launch with the home of the rig cut from
+// each path: the home, its env, and each file with its content or its link
+// target.
+func homeSnapshot(t *testing.T, r *rig, l Launch) map[string]string {
+	t.Helper()
+	cut := func(s string) string { return strings.ReplaceAll(s, r.home, "") }
+	out := map[string]string{"home": cut(l.Home)}
+	for k, v := range l.Env {
+		out["env "+k] = cut(v)
+	}
+	err := filepath.WalkDir(l.Home, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || path == l.Home {
+			return err
+		}
+		switch {
+		case d.Type()&fs.ModeSymlink != 0:
+			target, err := os.Readlink(path)
+			if err != nil {
+				return err
+			}
+			out[cut(path)] = "link " + cut(target)
+		case !d.IsDir():
+			b, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			out[cut(path)] = string(b)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
 }

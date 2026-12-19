@@ -65,6 +65,9 @@ type HarnessUpdate = harness.Update
 // HarnessPolicy is the product policy for the harness homes.
 type HarnessPolicy = harness.Policy
 
+// HarnessNamePolicy is the home policy of one harness name.
+type HarnessNamePolicy = harness.NamePolicy
+
 // HomeFile is one file or folder of a harness home that can share the
 // user's own setup.
 type HomeFile = harness.HomeFile
