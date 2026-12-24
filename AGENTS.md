@@ -182,7 +182,7 @@ The library takes `Options.Logger`. When it is nil, use `slog.Default()`. Each s
 - Restart tests: kill the client during a turn, kill the visor with SIGKILL, and do a quiet upgrade. Check the event log after each.
 - Live tests use the build tag `live` and real vendor CLIs. CI does not run them.
 - Use `t.TempDir()` for `Options.Home`. Keep socket paths short, because macOS limits a Unix socket path to 104 bytes.
-- Run `go test -race ./...`.
+- Run only the impacted tests: the tests of the code that you change, of the direct callers of a changed exported name, and of the readers of a changed shared file (a contract, a schema, a fixture). They must cover each changed behavior. Use `go test -race ./<package>/`. Do not run all tests. CI runs them.
 
 ## Lint and format
 
@@ -190,7 +190,7 @@ New code must pass:
 
 ```bash
 GOWORK=off golangci-lint run ./...
-GOWORK=off go test -race ./...
+GOWORK=off go test -race ./<package>/   # each impacted package
 ```
 
 See `.golangci.yaml`. It has the standard rules plus `bodyclose`, `errorlint`, and `noctx`. CI runs the tests on the Linux and macOS runners and the linter on Linux, on each push and pull request.
