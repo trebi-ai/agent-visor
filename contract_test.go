@@ -64,7 +64,7 @@ func contractFixtures() []fixture {
 		{"start_spec", StartSpec{
 			Harness: "claude", Model: "sonnet", Effort: "high", Binary: "/usr/local/bin/claude", WorkingDir: "/src/app", Prompt: "Fix the test.", PromptKind: "overseer",
 			Env: map[string]string{"API_TOKEN": "secret"}, Labels: map[string]string{"app.run": "r_1"},
-			Permissions: Permissions{Mode: agentwire.PermissionAsk, AllowTools: []string{"Read"}}, Skills: []Skill{{Dir: "/src/skills/review"}}, Restart: RestartPolicy{Mode: RestartResume, Prompt: "Continue."},
+			Permissions: Permissions{Mode: agentwire.PermissionAsk, AllowTools: []string{"Read"}}, Skills: []Skill{{Dir: "/src/skills/review"}}, OwnSetup: true, Restart: RestartPolicy{Mode: RestartResume, Prompt: "Continue."},
 		}},
 		{"session", Session{
 			ID: "ses_1", Project: "prj_1", Workdir: "wd_1", Kind: KindWire, Role: RoleAgent, Harness: "claude", Model: "sonnet",

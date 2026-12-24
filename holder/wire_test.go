@@ -202,7 +202,7 @@ func TestWireConfigJSON(t *testing.T) {
 			Model: "m", Effort: "high", Permissions: agentwire.PermissionPolicy{},
 			MCPServers: []agentwire.MCPServer{{Name: "s"}}, Skills: []agentwire.Skill{{Name: "k"}}, Instructions: "i",
 			ExtraArgs: []string{"-x"}, Raw: map[string]any{"r": "v"},
-			LogPath: "/f", FragmentLogPath: "/g", LogFragments: true,
+			LogPath: "/f", FragmentLogPath: "/g", LogFragments: true, OwnSetup: true,
 		},
 		Resume: true, VendorID: "v-1", Ledger: "/l", ClientName: "c", ClientVersion: "1",
 	}

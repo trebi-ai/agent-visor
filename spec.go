@@ -76,7 +76,12 @@ type StartSpec struct {
 	Permissions Permissions `json:"permissions"`
 	MCPServers  []MCPServer `json:"mcp_servers,omitempty"`
 	Skills      []Skill     `json:"skills,omitempty"`
-	ExtraArgs   []string    `json:"extra_args,omitempty"`
+	// OwnSetup gives a wire session no skills, MCP servers or global
+	// instructions of the user. agentwire.OwnSetupSupport tells what a
+	// harness holds back. The spec goes to disk in the session folder, mode
+	// 0600: put no key in MCPServers or Env that must not be there.
+	OwnSetup  bool     `json:"own_setup,omitempty"`
+	ExtraArgs []string `json:"extra_args,omitempty"`
 	// ResumeID is a vendor session id to resume.
 	ResumeID string            `json:"resume_id,omitempty"`
 	Labels   map[string]string `json:"labels,omitempty"`

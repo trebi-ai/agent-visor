@@ -13,6 +13,7 @@ ledger
 log_fragments
 mcp_servers
 model
+own_setup
 permissions
 raw
 resume

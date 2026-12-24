@@ -1191,6 +1191,9 @@
         "model": {
           "type": "string"
         },
+        "own_setup": {
+          "type": "boolean"
+        },
         "permissions": {
           "$ref": "#/$defs/Permissions"
         },

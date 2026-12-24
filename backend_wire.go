@@ -168,6 +168,7 @@ func (b *wireBackend) request(l Launch) agentwire.StartRequest {
 		Harness: agentwire.Harness(cmp.Or(l.Kind, l.Spec.Harness)), Binary: l.Binary, WorkingDir: l.Dir, Env: l.Env, Home: l.Home,
 		Model: l.Spec.Model, Effort: l.Spec.Effort, Permissions: l.Spec.Permissions.wire(), MCPServers: wireMCPServers(l.Spec.MCPServers),
 		Skills: wireSkills(l.Spec.Skills), Instructions: l.Spec.Instructions, ExtraArgs: l.Spec.ExtraArgs, Raw: l.Spec.Raw,
+		OwnSetup:        l.Spec.OwnSetup,
 		LogPath:         filepath.Join(b.home, "sessions", l.Session.ID, "frames.ndjson"),
 		FragmentLogPath: filepath.Join(b.home, "fragments", l.Session.ID+".ndjson"),
 		LogFragments:    l.Spec.LogFragments,

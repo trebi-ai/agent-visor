@@ -563,6 +563,169 @@ func TestNamePolicyShareOrder(t *testing.T) {
 	}
 }
 
+// TestHomeShareOff covers the end of a share. The links and the keys of an
+// earlier build go. The own copy of the user and the login stay.
+func TestHomeShareOff(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	var off atomic.Bool
+	m := withOptions(t, r, func(o *Options) {
+		o.Policy.MCPServers = nil
+		o.Policy.Name = func(string) NamePolicy {
+			if !off.Load() {
+				return NamePolicy{}
+			}
+			return NamePolicy{Share: map[string]bool{"skills": false, "user_memory": false, "settings_prefs": false, "status_line": false, "mcp_servers": false, "plugin_enablement": false}}
+		}
+	})
+	ctx := t.Context()
+	writeFile(t, filepath.Join(r.user, ".claude/skills/a/SKILL.md"), "a")
+	writeFile(t, filepath.Join(r.user, ".claude/CLAUDE.md"), "memory")
+	writeFile(t, filepath.Join(r.user, ".claude/settings.json"), `{"model":"m","statusLine":"s","enabledPlugins":{"p":true}}`)
+	writeFile(t, filepath.Join(r.user, ".claude.json"), `{"oauthAccount":{"id":"x"},"theme":"dark","mcpServers":{"s":{"command":"c"}}}`)
+	home := filepath.Join(r.home, "harness", "claude")
+	if _, err := m.Launch(ctx, "claude"); err != nil {
+		t.Fatal(err)
+	}
+	if s := readJSON(t, filepath.Join(home, "settings.json")); s["model"] != "m" || s["enabledPlugins"] == nil {
+		t.Fatalf("settings.json of the first build: %v", s)
+	}
+	if _, err := m.OwnFile(ctx, "claude", "status_line", OwnFromUser); err != nil {
+		t.Fatal(err)
+	}
+
+	off.Store(true)
+	if _, err := m.Launch(ctx, "claude"); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{"skills", "CLAUDE.md"} {
+		if _, err := os.Lstat(filepath.Join(home, rel)); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s stays: %v", rel, err)
+		}
+	}
+	if got, want := readJSON(t, filepath.Join(home, "settings.json")), map[string]any{"statusLine": "s"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("settings.json: %v, want %v", got, want)
+	}
+	if cj := readJSON(t, filepath.Join(home, ".claude.json")); cj["mcpServers"] != nil || cj["theme"] != "dark" || cj["oauthAccount"] == nil {
+		t.Errorf(".claude.json: %v", cj)
+	}
+}
+
+// TestHomeOldSkillLinks covers the skill folder of an earlier build. Its
+// links go, a real folder stays, and a folder that is a link is not
+// followed.
+func TestHomeOldSkillLinks(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		share  bool
+		linked bool // the folder is a link to the old skills
+		system bool // the folder holds a real skill
+		want   string
+	}{
+		{name: "links", want: "none"},
+		{name: "links, shared", share: true, want: "user"},
+		{name: "real skill", system: true, want: "real"},
+		{name: "linked folder", linked: true, want: "none"},
+		{name: "linked folder, shared", share: true, linked: true, want: "user"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t)
+			m := withOptions(t, r, func(o *Options) {
+				o.Policy.Name = func(string) NamePolicy { return NamePolicy{Share: map[string]bool{"skills": tc.share}} }
+			})
+			user := filepath.Join(r.user, ".claude/skills")
+			writeFile(t, filepath.Join(user, "u/SKILL.md"), "u")
+			old := t.TempDir()
+			writeFile(t, filepath.Join(old, "one/SKILL.md"), "one")
+			if err := os.Symlink(filepath.Join(old, "one"), filepath.Join(old, "two")); err != nil {
+				t.Fatal(err)
+			}
+			home := filepath.Join(r.home, "harness", "claude")
+			skills := filepath.Join(home, "skills")
+			links := map[string]string{filepath.Join(skills, "one"): filepath.Join(old, "one"), filepath.Join(home, "skill", "one"): filepath.Join(old, "one")}
+			if tc.linked {
+				links = map[string]string{skills: old}
+			}
+			for p, target := range links {
+				if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(target, p); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.system {
+				writeFile(t, filepath.Join(skills, ".system/s/SKILL.md"), "s")
+			}
+
+			if _, err := m.Launch(t.Context(), "claude"); err != nil {
+				t.Fatal(err)
+			}
+			got := "none"
+			if target := linkTarget(t, skills); target == user {
+				got = "user"
+			} else if entries, err := os.ReadDir(skills); err == nil && len(entries) == 1 && entries[0].Name() == ".system" {
+				got = "real"
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("skills: link %q, entries %v, %v", target, entries, err)
+			}
+			if got != tc.want {
+				t.Errorf("skills: %s, want %s", got, tc.want)
+			}
+			if _, err := os.Lstat(filepath.Join(home, "skill")); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("the skill folder stays: %v", err)
+			}
+			for _, p := range []string{filepath.Join(old, "one/SKILL.md"), filepath.Join(old, "two/SKILL.md"), filepath.Join(user, "u/SKILL.md")} {
+				if _, err := os.Stat(p); err != nil {
+					t.Errorf("the target of a link: %v", err)
+				}
+			}
+		})
+	}
+}
+
+// TestHomeUserHooks covers the user hooks of one name under a policy that
+// keeps them out of the homes.
+func TestHomeUserHooks(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	var on atomic.Bool
+	m := withOptions(t, r, func(o *Options) {
+		o.Variants = func() map[string]string { return map[string]string{"claude-alt": "claude"} }
+		o.Policy.Name = func(name string) NamePolicy { return NamePolicy{UserHooks: name == "claude-alt" && on.Load()} }
+	})
+	writeFile(t, filepath.Join(r.user, ".claude/settings.json"), `{"model":"m","hooks":{"Stop":[]}}`)
+	for _, step := range []struct {
+		on   bool
+		want map[string]bool
+	}{
+		{false, map[string]bool{"claude": false, "claude-alt": false}},
+		{true, map[string]bool{"claude": false, "claude-alt": true}},
+		{false, map[string]bool{"claude": false, "claude-alt": false}},
+	} {
+		on.Store(step.on)
+		for name, want := range step.want {
+			if _, err := m.Launch(t.Context(), name); err != nil {
+				t.Fatal(err)
+			}
+			if s := readJSON(t, filepath.Join(r.home, "harness", name, "settings.json")); (s["hooks"] != nil) != want || s["model"] != "m" {
+				t.Errorf("on %v, %s: %v", step.on, name, s)
+			}
+			rows, err := m.Files(t.Context(), name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range rows {
+				if f.Key == "hooks" && (f.Shared != want || f.Locked == want) {
+					t.Errorf("on %v, %s: %+v", step.on, name, f)
+				}
+			}
+		}
+	}
+}
+
 // TestNamePolicyNil covers a nil Name and a Name that gives no policy.
 // Both give the same home.
 func TestNamePolicyNil(t *testing.T) {

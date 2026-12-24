@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.20.0 (2026-12-24)
+
+- Added: `StartSpec.OwnSetup` (`own_setup`) gives a wire session no skills, MCP servers or global instructions of the user. `agentwire.OwnSetupSupport` tells what each harness holds back. The socket protocol stays `agent-visor/2`: the field is additive. A visor of an older build ignores it.
+- Added: `HarnessNamePolicy.UserHooks` lets the user hooks into the home of one name, also with `HarnessPolicy.NoUserHooks`. The default is off.
+- Changed: a home file with JSON or TOML keys loses the keys of an entry that the policy does not share. Before, the keys of an earlier copy stayed. An own copy of the user and a separate login keep their keys.
+- Changed: a home build removes the links that an earlier build put in the skill folders of the home. A session now gets its skills from agent-wire in a folder of its own. A real folder stays.
+- Changed: Codex and OpenCode 2 with a shared login now run in the home of the visor, with a link to the login or the data folder of the user. A Codex session that started in the home of the user cannot resume there.
+- Changed: an empty file in a home gives way to the link of a shared file.
+- Requires agent-wire v0.31.0.
+
 ## v0.19.0 (2026-12-19)
 
 - Added: `HarnessPolicy.Name` gives the policy of one harness by name, as a `HarnessNamePolicy`. The visor reads it at each home build, so a variant made after the start gets its policy. The policy sits on top of the policy of the base harness. A nil `Name` gives the home of before.

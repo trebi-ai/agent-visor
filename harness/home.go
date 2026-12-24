@@ -50,6 +50,9 @@ type NamePolicy struct {
 	Drop map[string][]string
 	// Share changes the share of a home file, by key.
 	Share map[string]bool
+	// UserHooks lets the user hooks into the home of the name, also with
+	// Policy.NoUserHooks.
+	UserHooks bool
 }
 
 // HomeFile is one file or folder of a harness home that can share the
@@ -151,7 +154,7 @@ func (m *Manager) ShareFile(ctx context.Context, name, key string) (HomeFile, er
 	if err != nil {
 		return HomeFile{}, err
 	}
-	if m.lockedShare(f, st) != nil {
+	if m.lockedShare(name, f, st) != nil {
 		return HomeFile{}, fmt.Errorf("%w: the share of %s is fixed", ErrState, key)
 	}
 	path := filepath.Join(m.separateHome(name), f.Home)
@@ -179,7 +182,7 @@ func (m *Manager) OwnFile(ctx context.Context, name, key string, start OwnStart)
 	if err != nil {
 		return HomeFile{}, err
 	}
-	if m.lockedShare(f, st) != nil {
+	if m.lockedShare(name, f, st) != nil {
 		return HomeFile{}, fmt.Errorf("%w: the share of %s is fixed", ErrState, key)
 	}
 	home := m.separateHome(name)
@@ -235,7 +238,7 @@ func (m *Manager) ownContent(name string, f agentwire.HomeFile, start OwnStart) 
 		if err != nil {
 			return nil, err
 		}
-		if f.Format == "json" && m.o.Policy.NoUserHooks && len(bytes.TrimSpace(content)) > 0 {
+		if f.Format == "json" && m.noUserHooks(name) && len(bytes.TrimSpace(content)) > 0 {
 			if out, err := agentwire.DropKeys("json", content, []string{"hooks"}); err == nil {
 				content = out
 			}
@@ -368,8 +371,9 @@ func (m *Manager) prepareHome(name string, st state) (string, map[string]string,
 	if env == nil {
 		env = map[string]string{}
 	}
+	errs := []error{m.dropSkillLinks(name, home, files, st)}
 	keyFiles, err := m.linkHome(name, home, files, st, product, env)
-	errs := []error{err}
+	errs = append(errs, err)
 	for _, rel := range m.policyFiles(name) {
 		keyFiles[rel] = append(keyFiles[rel], agentwire.HomeFile{})
 	}
@@ -384,6 +388,40 @@ func (m *Manager) prepareHome(name string, st state) (string, map[string]string,
 		m.log.Warn("build the harness home", "harness", name, "err", err)
 	}
 	return home, env, nil
+}
+
+// dropSkillLinks removes the links that an earlier build left in the skill
+// folders of a home. A real file or folder stays. A skill folder that is a
+// link itself goes, except the link of a shared entry.
+func (m *Manager) dropSkillLinks(name, home string, files []agentwire.HomeFile, st state) error {
+	var errs []error
+	for _, rel := range []string{"skills", "skill"} {
+		dir := filepath.Join(home, rel)
+		if t, err := os.Readlink(dir); err == nil {
+			if !slices.ContainsFunc(files, func(f agentwire.HomeFile) bool {
+				return f.Home == rel && t == filepath.Join(m.userHome(), f.User) && m.shares(name, f, st)
+			}) {
+				errs = append(errs, os.Remove(dir))
+			}
+			continue
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		left := len(entries)
+		for _, e := range entries {
+			if e.Type()&os.ModeSymlink != 0 {
+				errs = append(errs, os.Remove(filepath.Join(dir, e.Name())))
+				left--
+			}
+		}
+		// An empty folder gives way to the shared link.
+		if left == 0 {
+			errs = append(errs, os.Remove(dir))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // linkHome links the link and folder entries of a home, sets the env of the
@@ -448,9 +486,9 @@ func writeProductFiles(home string, product map[string][]byte) error {
 
 // buildKeyFile writes the shared keys, the defaults, the policy keys, and
 // the MCP servers into one home file. A key that a shared entry leaves out
-// goes, so it does not stay from an earlier copy.
+// goes, and so do the keys of an entry that is not shared, so they do not
+// stay from an earlier copy.
 func (m *Manager) buildKeyFile(name, home, rel string, entries []agentwire.HomeFile, st state) error {
-	h := m.kind(name)
 	path := filepath.Join(home, rel)
 	return m.editFile(path, func(b []byte) ([]byte, error) {
 		// named is the fixed list: an entry with no keys never copies a key
@@ -463,48 +501,58 @@ func (m *Manager) buildKeyFile(name, home, rel string, entries []agentwire.HomeF
 			if e.Key == "" {
 				continue
 			}
-			keys := e.Keys
 			if m.shares(name, e, st) {
-				user, err := readOptional(filepath.Join(m.userHome(), e.User))
-				if err != nil {
+				var err error
+				if b, err = m.copyUserKeys(name, e, named, b); err != nil {
 					return nil, err
-				}
-				keys = agentwire.HomeKeysFor(h, e, user)
-				var skip []string
-				if keys == nil {
-					skip = named
-				}
-				if out, err := agentwire.MergeKeys(e.Format, b, user, keys, skip); err == nil {
-					b = out
-				} else {
-					m.log.Warn("copy the user keys", "harness", name, "key", e.Key, "err", err)
-				}
-				var left []string
-				for _, k := range e.Keys {
-					if !slices.Contains(keys, k) {
-						left = append(left, k)
-					}
-				}
-				if len(left) > 0 {
-					out, err := agentwire.DropKeys(e.Format, b, left)
-					if err != nil {
-						return nil, err
-					}
-					b = out
 				}
 				continue
 			}
-			// A separate login keeps the keys that it wrote.
-			if e.Hooks && m.o.Policy.NoUserHooks {
-				out, err := agentwire.DropKeys(e.Format, b, keys)
-				if err != nil {
-					return nil, err
-				}
-				b = out
+			// A separate login and an own copy keep their keys.
+			if e.Login || st.Files[e.Key].Own && m.lockedShare(name, e, st) == nil {
+				continue
 			}
+			keys := e.Keys
+			if keys == nil {
+				keys = m.fileKeys(name, e)
+			}
+			out, err := agentwire.DropKeys(e.Format, b, keys)
+			if err != nil {
+				return nil, err
+			}
+			b = out
 		}
 		return m.setPolicyKeys(name, rel, b)
 	})
+}
+
+// copyUserKeys copies the user keys of the entry e into the home file
+// content b. An entry with no keys copies all keys except named.
+func (m *Manager) copyUserKeys(name string, e agentwire.HomeFile, named []string, b []byte) ([]byte, error) {
+	user, err := readOptional(filepath.Join(m.userHome(), e.User))
+	if err != nil {
+		return nil, err
+	}
+	keys := agentwire.HomeKeysFor(m.kind(name), e, user)
+	var skip []string
+	if keys == nil {
+		skip = named
+	}
+	if out, err := agentwire.MergeKeys(e.Format, b, user, keys, skip); err == nil {
+		b = out
+	} else {
+		m.log.Warn("copy the user keys", "harness", name, "key", e.Key, "err", err)
+	}
+	var left []string
+	for _, k := range e.Keys {
+		if !slices.Contains(keys, k) {
+			left = append(left, k)
+		}
+	}
+	if len(left) == 0 {
+		return b, nil
+	}
+	return agentwire.DropKeys(e.Format, b, left)
 }
 
 // policyFiles lists the home files that get vendor defaults, policy keys,
@@ -572,7 +620,7 @@ func (m *Manager) setPolicyKeys(name, rel string, b []byte) ([]byte, error) {
 
 // shares reports whether a home file uses the user file.
 func (m *Manager) shares(name string, f agentwire.HomeFile, st state) bool {
-	if v := m.lockedShare(f, st); v != nil {
+	if v := m.lockedShare(name, f, st); v != nil {
 		return *v
 	}
 	if fs, ok := st.Files[f.Key]; ok && fs.Own {
@@ -592,16 +640,21 @@ func (m *Manager) shares(name string, f agentwire.HomeFile, st state) bool {
 
 // lockedShare gives the share that the policy or the auth mode fixes, or
 // nil.
-func (m *Manager) lockedShare(f agentwire.HomeFile, st state) *bool {
+func (m *Manager) lockedShare(name string, f agentwire.HomeFile, st state) *bool {
 	switch {
 	case f.Login:
 		v := st.mode() == AuthShared
 		return &v
-	case f.Hooks && m.o.Policy.NoUserHooks:
+	case f.Hooks && m.noUserHooks(name):
 		v := false
 		return &v
 	}
 	return nil
+}
+
+// noUserHooks reports whether the user hooks stay out of the home of a name.
+func (m *Manager) noUserHooks(name string) bool {
+	return m.o.Policy.NoUserHooks && !m.namePolicy(name).UserHooks
 }
 
 // namePolicy gives the policy of a name. A nil hook gives no policy.
@@ -640,7 +693,7 @@ func (m *Manager) fileKeys(name string, f agentwire.HomeFile) []string {
 func (m *Manager) fileRow(name string, f agentwire.HomeFile, st state) HomeFile {
 	row := HomeFile{
 		Key: f.Key, Kind: f.Kind, Format: f.Format, Login: f.Login, Hooks: f.Hooks,
-		Shared: m.shares(name, f, st), Locked: m.lockedShare(f, st) != nil,
+		Shared: m.shares(name, f, st), Locked: m.lockedShare(name, f, st) != nil,
 		UserPath: filepath.Join(m.userHome(), f.User), HomePath: filepath.Join(m.separateHome(name), f.Home),
 	}
 	if fi, err := os.Stat(row.UserPath); err == nil {
@@ -740,7 +793,7 @@ func (m *Manager) editFile(path string, f func([]byte) ([]byte, error)) error {
 }
 
 // linkFile links dst to src when share is true, and removes that link when
-// it is false. A real file at dst stays. A login file keeps the own login
+// it is false. A real file at dst stays, except an empty one. A login file keeps the own login
 // at dst.own while the link is there.
 func linkFile(src, dst string, share, login bool) error {
 	if !share {
@@ -756,6 +809,10 @@ func linkFile(src, dst string, share, login bool) error {
 		if t, _ := os.Readlink(dst); t == src { // a bad link reads as ""
 			return nil
 		}
+		if err := os.Remove(dst); err != nil {
+			return err
+		}
+	case !login && fi.Mode().IsRegular() && fi.Size() == 0:
 		if err := os.Remove(dst); err != nil {
 			return err
 		}
