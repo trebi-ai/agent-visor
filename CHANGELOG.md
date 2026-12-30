@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.20.1 (2026-12-30)
+
+- Fixed: the wire holder closed a session during a turn that the vendor started by itself. This occurred when a turn ended before the vendor read a prompt that joined it, for example after an interrupt. The session became `suspended` in the middle of the work. Now the holder waits 5 seconds after such a result and closes only when no turn starts.
+
 ## v0.20.0 (2026-12-24)
 
 - Added: `StartSpec.OwnSetup` (`own_setup`) gives a wire session no skills, MCP servers or global instructions of the user. `agentwire.OwnSetupSupport` tells what each harness holds back. The socket protocol stays `agent-visor/2`: the field is additive. A visor of an older build ignores it.

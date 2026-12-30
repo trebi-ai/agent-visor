@@ -352,6 +352,75 @@ func TestWireIdleWaitsForBackgroundTasks(t *testing.T) {
 	}
 }
 
+// TestWireIdleAfterJoinedPrompt: a vendor can end a turn before it reads a
+// prompt that joined the turn, and then starts a turn by itself. The holder
+// must not close the session in that turn.
+func TestWireIdleAfterJoinedPrompt(t *testing.T) {
+	t.Parallel()
+	const (
+		say    = `echo '{"type":"assistant","text":"work"}'; `
+		result = `echo '{"type":"result","subtype":"success","session_id":"v1"}'; `
+		own    = `sleep 0.2; ` + say
+	)
+	for _, tc := range []struct {
+		name, script string
+		joins        int
+		results      int
+	}{
+		{"own turn for each prompt", `read -r l; ` + say + `read -r l; ` + result + own + `read -r l; ` + result + own + result + `read -r l`, 2, 3},
+		{"the turn read the prompt", `read -r l; ` + say + `read -r l; ` + result + `read -r l`, 1, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := wireConfig(t, "w1")
+			cfg.Wire.Drivers["fake"] = agentwire.FakeDriver{Script: tc.script}
+			errc := make(chan error, 1)
+			go func() { errc <- Run(t.Context(), cfg) }()
+			c := dial(t, cfg.Socket)
+			defer c.Close()
+			send := func(id uint64) {
+				if err := c.Call(Call{ID: id, Op: OpSend, Prompt: &agentwire.Prompt{Text: "go"}}); err != nil {
+					t.Error(err)
+				}
+			}
+			send(1)
+			var out bytes.Buffer
+			var exit Exit
+			sent, results := 0, 0
+			readUntil(t, c, &out, func(m Msg) bool {
+				switch m.Type {
+				case MsgReply:
+					if m.Reply.Error != "" {
+						t.Errorf("reply: %+v", m.Reply)
+					}
+				case MsgEvent:
+					if err := c.Ack(m.Event.Seq); err != nil {
+						t.Error(err)
+					}
+					switch m.Event.Event.Type {
+					case agentwire.EventAssistant:
+						if sent < tc.joins {
+							sent++
+							send(uint64(sent) + 1)
+						}
+					case agentwire.EventResult:
+						results++
+					}
+				case MsgExit:
+					exit = m.Exit
+				}
+				return m.Type == MsgExit
+			})
+			if !exit.Idle || results != tc.results {
+				t.Fatalf("exit: %+v, %d results, want %d", exit, results, tc.results)
+			}
+			if err := <-errc; err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func dialFrom(t *testing.T, path string, from Cursor) *Client {
 	t.Helper()
 	c, err := Dial(t.Context(), path, from)

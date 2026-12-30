@@ -67,6 +67,12 @@ type wireServer struct {
 	calls  int
 	held   bool
 	turned bool
+	// joined counts the prompts sent into a running turn. The vendor can end
+	// the turn before it reads one, and then starts a turn by itself. After
+	// such a result, awaiting keeps the session until ownTurn fires.
+	joined   int
+	awaiting bool
+	ownTurn  *time.Timer
 	// background counts the open background tasks of the vendor. The close
 	// at idle stops them, so the session stays while it is above 0.
 	background int
@@ -86,6 +92,8 @@ const (
 	closeTimeout  = 30 * time.Second
 	ackWait       = 5 * time.Second
 	peerGrace     = time.Second
+	// ownTurnWait is the time that a vendor gets to start its own turn.
+	ownTurnWait = 5 * time.Second
 )
 
 var errEnding = errors.New("holder: the session ends at idle")
@@ -110,7 +118,9 @@ func runWire(ctx context.Context, c Config) error {
 		acceptor: acceptor{log: cmp.Or(c.Logger, slog.Default()).With("source", "holder", "session_id", c.ID, "mode", ModeWire), socket: c.Socket},
 		cfg:      c,
 		run:      newRun(), start: time.Now().UTC(), acked: make(chan struct{}, 1), callDone: make(chan struct{}, 1),
+		ownTurn: time.NewTimer(ownTurnWait),
 	}
+	defer s.ownTurn.Stop()
 	w := c.Wire
 	s.rt = agentwire.New(agentwire.Options{
 		ClientName: w.ClientName, ClientVersion: w.ClientVersion, LedgerPath: w.Ledger, Logger: s.log,
@@ -160,9 +170,19 @@ func (s *wireServer) open(ctx context.Context) (agentwire.Session, error) {
 
 // pump reads the session events until the session ends.
 func (s *wireServer) pump() {
-	for e := range s.sess.Events() {
-		e.Raw = nil // the frame log has the vendor frames
-		if s.record(e) {
+	for {
+		var idle bool
+		select {
+		case e, ok := <-s.sess.Events():
+			if !ok {
+				return
+			}
+			e.Raw = nil // the frame log has the vendor frames
+			idle = s.record(e)
+		case <-s.ownTurn.C:
+			idle = s.noOwnTurn()
+		}
+		if idle {
 			s.wg.Add(1)
 			go func() {
 				defer s.wg.Done()
@@ -193,6 +213,11 @@ func (s *wireServer) record(e agentwire.Event) bool {
 		if s.held {
 			s.held, s.status = false, agentwire.StatusRunning
 		}
+		s.awaiting = false
+		if s.joined > 0 {
+			s.joined--
+			s.awaitOwnTurnLocked()
+		}
 	case agentwire.EventExit:
 		if s.idle {
 			return false // the close at idle ends the process; the session does not exit
@@ -217,6 +242,25 @@ func (s *wireServer) record(e agentwire.Event) bool {
 	return s.idleLocked()
 }
 
+// awaitOwnTurnLocked delays the close at idle, so that the vendor can start a
+// turn for a prompt that the ended turn did not read. The caller holds s.mu.
+func (s *wireServer) awaitOwnTurnLocked() {
+	s.awaiting = true
+	s.ownTurn.Reset(ownTurnWait)
+}
+
+// noOwnTurn ends the wait for a turn of the vendor. It reports when the
+// holder must end.
+func (s *wireServer) noOwnTurn() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.awaiting = false
+	if s.status == agentwire.StatusIdle {
+		s.joined = 0 // the ended turn read them
+	}
+	return s.idleLocked()
+}
+
 // noteBackgroundLocked keeps the count of background tasks. When the last
 // one ends, the vendor can start a turn by itself to report the tasks, so
 // the close at idle waits for its result. The caller holds s.mu.
@@ -228,10 +272,11 @@ func (s *wireServer) noteBackgroundLocked(n int) {
 }
 
 // idleLocked marks the end at idle: a turn ended, no send or held prompt
-// waits, no background task runs, and the vendor session id is known, so the
-// next holder can resume. The caller holds s.mu.
+// waits, the vendor gets no time for its own turn, no background task runs,
+// and the vendor session id is known, so the next holder can resume. The
+// caller holds s.mu.
 func (s *wireServer) idleLocked() bool {
-	if !s.turned || s.ending || s.sending > 0 || s.held || s.background > 0 || s.status != agentwire.StatusIdle || s.vendor == "" {
+	if !s.turned || s.ending || s.sending > 0 || s.held || s.awaiting || s.background > 0 || s.status != agentwire.StatusIdle || s.vendor == "" {
 		return false
 	}
 	s.ending, s.idle = true, true
@@ -408,6 +453,9 @@ func (s *wireServer) send(ctx context.Context, c Call, r *Reply) error {
 		d   agentwire.Delivery
 		err = errors.New("holder: a send needs a prompt")
 	)
+	s.mu.Lock()
+	busy := s.status == agentwire.StatusRunning || s.status == agentwire.StatusWaiting
+	s.mu.Unlock()
 	if c.Prompt != nil {
 		d, err = agentwire.Send(ctx, s.sess, *c.Prompt)
 	}
@@ -417,6 +465,12 @@ func (s *wireServer) send(ctx context.Context, c Call, r *Reply) error {
 	case err != nil:
 	case d == agentwire.DeliveryHeld:
 		s.held = true
+	case busy || d == agentwire.DeliverySteered:
+		if s.status == agentwire.StatusIdle { // the turn ended during the send
+			s.awaitOwnTurnLocked()
+		} else {
+			s.joined++
+		}
 	case d == agentwire.DeliveryPrompted:
 		s.status = agentwire.StatusRunning
 	}
