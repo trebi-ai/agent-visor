@@ -206,18 +206,10 @@ func (s *wireServer) record(e agentwire.Event) bool {
 		}
 		s.status = agentwire.StatusWaiting
 	case agentwire.EventResult:
-		s.pending, s.turned, s.status = nil, true, agentwire.StatusIdle
 		if r := e.Result; r != nil {
 			s.vendor = cmp.Or(r.SessionID, s.vendor)
 		}
-		if s.held {
-			s.held, s.status = false, agentwire.StatusRunning
-		}
-		s.awaiting = false
-		if s.joined > 0 {
-			s.joined--
-			s.awaitOwnTurnLocked()
-		}
+		s.turnEndedLocked()
 	case agentwire.EventExit:
 		if s.idle {
 			return false // the close at idle ends the process; the session does not exit
@@ -240,6 +232,20 @@ func (s *wireServer) record(e agentwire.Event) bool {
 		s.sendLocked(s.peer, MsgEvent, we)
 	}
 	return s.idleLocked()
+}
+
+// turnEndedLocked moves the session to idle, or to the turn of a prompt that
+// waits. The caller holds s.mu.
+func (s *wireServer) turnEndedLocked() {
+	s.pending, s.turned, s.status = nil, true, agentwire.StatusIdle
+	if s.held {
+		s.held, s.status = false, agentwire.StatusRunning
+	}
+	s.awaiting = false
+	if s.joined > 0 {
+		s.joined--
+		s.awaitOwnTurnLocked()
+	}
 }
 
 // awaitOwnTurnLocked delays the close at idle, so that the vendor can start a
